@@ -1,0 +1,18 @@
+[package]
+name = "rustshop"
+version = "0.1.0"
+edition = "2024"
+description = "Sistema de Punto de Venta e Inventario para tiendita clásica en Rust + GPUI"
+
+[dependencies]
+gpui-kit = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
