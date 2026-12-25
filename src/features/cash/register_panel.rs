@@ -5,12 +5,12 @@ use crate::ui::{Badge, Card, SectionHeader};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 pub fn render_register_panel(view: &CashView, cx: &mut Context<CashView>) -> impl IntoElement {
-    let p = Palette::from_theme(cx.theme());
+    let p = Palette::at_zone(cx, 0.65);
     let expected = view.store.read(cx).daily_summary.expected_cash;
 
     let content = if let Some(ref session) = view.open_session {

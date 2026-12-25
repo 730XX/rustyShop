@@ -5,11 +5,11 @@ use crate::ui::tokens::{Palette, SUCCESS_COLOR};
 use crate::ui::{Badge, Card, EmptyState, SectionHeader};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 pub fn render_sales_history(view: &CashView, cx: &mut Context<CashView>) -> impl IntoElement {
-    let p = Palette::from_theme(cx.theme());
+    let p = Palette::at_zone(cx, 0.28);
 
     let body = if view.recent_sales.is_empty() {
         EmptyState::new("Sin ventas registradas")

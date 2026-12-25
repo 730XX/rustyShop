@@ -1,18 +1,18 @@
 use super::{PosRightMode, PosView};
 use crate::domain::money::format_soles;
 use crate::infra::ticket::print_ticket_windows;
+use crate::ui::motion::{DURATION_FAST, lerp};
 use crate::ui::tokens::{DANGER_COLOR, Palette, tint_bg};
 use crate::ui::AppIcon;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
-use std::time::Duration;
 
 /// Panel izquierdo "Venta Rápida": buscador/escáner, tabla de pedido limpia,
-/// subtotal y botones divididos Cancelar / Cobrar.
+/// subtotal con micro-feedback y botones inferiores con esquinas redondeadas exactas.
 pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl IntoElement {
-    let p = Palette::from_theme(cx.theme());
+    let p = Palette::at_zone(cx, 0.72);
     let total = view.cart_total();
     let total_items: i32 = view.cart.iter().map(|i| i.quantity).sum();
     let in_checkout = view.right_mode == PosRightMode::Checkout;
@@ -208,7 +208,6 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                 .items_center()
                 .gap_2()
                 .child(
-                    // Vertical mini stepper (+ / qty / -)
                     v_flex()
                         .w(px(32.0))
                         .items_center()
@@ -274,27 +273,24 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                                 .child(item.product.name.clone()),
                         )
                         .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .px_1p5()
-                                        .py_0p5()
-                                        .rounded_sm()
-                                        .bg(if is_pack {
-                                            p.primary_soft
-                                        } else {
-                                            p.surface_inset
-                                        })
-                                        .text_xs()
-                                        .text_color(if is_pack { p.primary } else { p.text_muted })
-                                        .child(if is_pack {
-                                            format!("{mode_lbl} (x{})", item.product.units_per_pack)
-                                        } else {
-                                            format!("{} c/u", format_soles(item.price_each()))
-                                        }),
-                                ),
+                            h_flex().items_center().gap_1p5().child(
+                                div()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .bg(if is_pack {
+                                        p.primary_soft
+                                    } else {
+                                        p.surface_inset
+                                    })
+                                    .text_xs()
+                                    .text_color(if is_pack { p.primary } else { p.text_muted })
+                                    .child(if is_pack {
+                                        format!("{mode_lbl} (x{})", item.product.units_per_pack)
+                                    } else {
+                                        format!("{} c/u", format_soles(item.price_each()))
+                                    }),
+                            ),
                         ),
                 )
                 .child(
@@ -319,9 +315,14 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                                     if idx < this.cart.len() {
                                         this.cart.remove(idx);
                                         if this.cart.is_empty() {
-                                            this.right_mode = PosRightMode::Catalog;
+                                            this.switch_right_mode(
+                                                PosRightMode::Catalog,
+                                                -18.0,
+                                                cx,
+                                            );
+                                        } else {
+                                            cx.notify();
                                         }
-                                        cx.notify();
                                     }
                                 }))
                                 .child(
@@ -333,8 +334,8 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                 )
                 .with_animation(
                     ("order-row-anim", anim_key),
-                    Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(delta),
+                    Animation::new(DURATION_FAST).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).ml(px(lerp(-8.0, 0.0, delta))),
                 );
 
             rows = rows.child(row);
@@ -382,6 +383,11 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                         .font_bold()
                         .text_color(p.primary)
                         .child(format_soles(total)),
+                )
+                .with_animation(
+                    ("cart-subtotal-pulse", view.cart_pulse_seq),
+                    Animation::new(DURATION_FAST).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(lerp(0.65, 1.0, delta)),
                 ),
         )
         .child(
@@ -394,6 +400,7 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                         .flex_1()
                         .h_full()
                         .cursor_pointer()
+                        .rounded_bl_xl()
                         .bg(p.surface)
                         .border_r_1()
                         .border_color(p.border)
@@ -403,10 +410,10 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                         .gap_1p5()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.cart.clear();
-                            this.right_mode = PosRightMode::Catalog;
+                            this.pending_payments.clear();
                             this.cash_received_input
                                 .update(cx, |s, cx| s.set_value("", window, cx));
-                            cx.notify();
+                            this.switch_right_mode(PosRightMode::Catalog, -18.0, cx);
                         }))
                         .child(
                             AppIcon::new(IconName::CircleX)
@@ -427,6 +434,7 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                         .flex_1()
                         .h_full()
                         .cursor_pointer()
+                        .rounded_br_xl()
                         .bg(p.primary)
                         .hover(move |s| s.bg(p.primary_hover))
                         .active(move |s| s.bg(p.primary_active))
@@ -441,8 +449,7 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                                 return;
                             }
                             if this.right_mode == PosRightMode::Catalog {
-                                this.right_mode = PosRightMode::Checkout;
-                                cx.notify();
+                                this.switch_right_mode(PosRightMode::Checkout, 18.0, cx);
                             } else {
                                 this.complete_sale(false, window, cx);
                             }

@@ -5,12 +5,12 @@ use crate::ui::tokens::{DANGER_COLOR, Palette, SUCCESS_COLOR, WARNING_COLOR};
 use crate::ui::{Badge, EmptyState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 pub fn render_table(view: &InventoryView, cx: &mut Context<InventoryView>) -> impl IntoElement {
-    let p = Palette::from_theme(cx.theme());
+    let p = Palette::at_zone(cx, 0.25);
 
     let header = h_flex()
         .w_full()
@@ -66,16 +66,17 @@ pub fn render_table(view: &InventoryView, cx: &mut Context<InventoryView>) -> im
             "—".to_string()
         };
 
+        let row_p = Palette::at_zone(cx, (0.20 + (idx as f32) * 0.06).min(0.85));
         let row = h_flex()
             .id(("inv-row", idx))
             .w_full()
             .px_3p5()
             .py_2p5()
             .rounded_xl()
-            .bg(p.surface)
+            .bg(row_p.surface)
             .border_1()
-            .border_color(p.border)
-            .hover(move |s| s.bg(p.surface_hover).border_color(p.primary_border))
+            .border_color(row_p.border)
+            .hover(move |s| s.bg(row_p.surface_hover).border_color(row_p.primary_border))
             .items_center()
             .text_sm()
             .child(

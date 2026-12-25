@@ -82,7 +82,7 @@ pub fn default_image_for_product(name: &str, category: &str) -> &'static str {
     let n = name.to_lowercase();
     if n.contains("inca") || n.contains("cifrut") {
         "assets/products/gaseosa_amarilla.jpg"
-    } else if n.contains("coca") || n.contains("pepsi") || n.contains("cola") {
+    } else if n.contains("coca") || n.contains("pepsi") || n.contains("kola negra") {
         "assets/products/gaseosa_cola.jpg"
     } else if n.contains("agua") || n.contains("san luis") || n.contains("cielo") {
         "assets/products/agua.jpg"

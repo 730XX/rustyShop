@@ -1,5 +1,6 @@
 use crate::domain::cash::DailySummary;
 use crate::infra::db::Database;
+use crate::ui::AlertData;
 use gpui_kit::*;
 use std::cell::{Ref, RefCell};
 use std::rc::Rc;
@@ -16,6 +17,7 @@ pub struct ToastMessage {
 pub enum StoreEvent {
     DataChanged,
     Toast(ToastMessage),
+    Alert(AlertData),
 }
 
 /// Contenedor reactivo compartido (Entity) que centraliza acceso a BD y
@@ -51,6 +53,7 @@ impl AppStore {
         cx.notify();
     }
 
+    /// Notificación rápida no bloqueante (ej. escaneo de código de barras o producto agregado).
     pub fn toast_ok(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
         cx.emit(StoreEvent::Toast(ToastMessage {
             text: msg.into(),
@@ -58,11 +61,16 @@ impl AppStore {
         }));
     }
 
+    /// Abre un `AlertDialog` modal de error limpio y animado.
     pub fn toast_err(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
-        cx.emit(StoreEvent::Toast(ToastMessage {
-            text: msg.into(),
-            is_error: true,
-        }));
+        cx.emit(StoreEvent::Alert(AlertData::error(
+            "No se pudo completar la acción",
+            msg,
+        )));
+    }
+
+    #[allow(dead_code)]
+    pub fn alert(&mut self, data: AlertData, cx: &mut Context<Self>) {
+        cx.emit(StoreEvent::Alert(data));
     }
 }
-

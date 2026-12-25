@@ -15,6 +15,7 @@ fn main() {
             gpui_kit::init(cx);
             // Modo Claro limpio por defecto (estilo POS profesional)
             Theme::change(ThemeMode::Light, None, cx);
+            ui::tokens::ThemeMotion::init(cx, false);
 
             let bounds = Bounds::centered(None, size(px(1400.0), px(860.0)), cx);
             let options = WindowOptions {

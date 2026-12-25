@@ -4,6 +4,7 @@ mod product_table;
 use crate::domain::money::{parse_money, parse_non_neg_i32};
 use crate::domain::product::Product;
 use crate::state::store::{AppStore, StoreEvent};
+use crate::ui::motion::{DURATION_NORMAL, lerp};
 use crate::ui::SearchBar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -90,6 +91,7 @@ pub struct InventoryView {
     pub only_low_stock: bool,
     pub products: Vec<Product>,
     pub editing_id: Option<i64>, // Some(0) = new, Some(id) = edit
+    pub editor_seq: usize,
     pub form: ProductForm,
     _subscriptions: Vec<Subscription>,
 }
@@ -124,6 +126,7 @@ impl InventoryView {
             only_low_stock: false,
             products: Vec::new(),
             editing_id: None,
+            editor_seq: 0,
             form,
             _subscriptions: vec![sub_search, sub_store],
         };
@@ -144,12 +147,14 @@ impl InventoryView {
 
     pub fn start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_id = Some(0);
+        self.editor_seq += 1;
         self.form.reset(window, cx);
         cx.notify();
     }
 
     pub fn start_edit(&mut self, p: &Product, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_id = Some(p.id);
+        self.editor_seq += 1;
         self.form.load_product(p, window, cx);
         cx.notify();
     }
@@ -253,7 +258,12 @@ impl Render for InventoryView {
                         .border_l_1()
                         .border_color(theme.border)
                         .p_4()
-                        .child(product_editor::render_editor(self, cx)),
+                        .child(product_editor::render_editor(self, cx))
+                        .with_animation(
+                            ("inv-editor-slide", self.editor_seq),
+                            Animation::new(DURATION_NORMAL).with_easing(ease_out_quint()),
+                            |el, delta| el.opacity(delta).mr(px(lerp(-24.0, 0.0, delta))),
+                        ),
                 )
             })
     }

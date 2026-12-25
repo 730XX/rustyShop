@@ -1,7 +1,7 @@
 use crate::ui::icon::AppIcon;
 use crate::ui::tokens::{Palette, tint_bg};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::IntoElement;
 use gpui_kit::*;
 
@@ -50,7 +50,7 @@ impl ParentElement for Card {
 
 impl RenderOnce for Card {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = Palette::from_theme(cx.theme());
+        let p = Palette::at_zone(cx, 0.45);
         let bg = if self.inset { p.surface_inset } else { p.surface };
 
         let mut container = v_flex()
@@ -103,7 +103,7 @@ impl KpiCard {
 
 impl RenderOnce for KpiCard {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = Palette::from_theme(cx.theme());
+        let p = Palette::at_zone(cx, 0.25);
         let accent = self.accent;
         v_flex()
             .id(ElementId::Name(self.id))
