@@ -22,6 +22,7 @@ impl SearchBar {
         }
     }
 
+    #[allow(dead_code)]
     pub fn icon(mut self, icon: IconName) -> Self {
         self.prefix_icon = icon;
         self

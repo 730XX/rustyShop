@@ -1,11 +1,12 @@
 use crate::ui::icon::AppIcon;
-use crate::ui::tokens::{Palette, tint_bg};
+use crate::ui::tokens::{FONT_HEADING, Palette, tint_bg};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::IntoElement;
 use gpui_kit::*;
 
 /// Contenedor reutilizable con jerarquía de elevación real (surface vs inset).
+#[allow(dead_code)]
 #[derive(IntoElement)]
 pub struct Card {
     children: Vec<AnyElement>,
@@ -15,6 +16,7 @@ pub struct Card {
     full_width: bool,
 }
 
+#[allow(dead_code)]
 impl Card {
     pub fn new() -> Self {
         Self {
@@ -143,6 +145,7 @@ impl RenderOnce for KpiCard {
             )
             .child(
                 div()
+                    .font_family(FONT_HEADING)
                     .text_2xl()
                     .font_bold()
                     .text_color(p.text)

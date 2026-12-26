@@ -2,11 +2,14 @@
 /target/
 **/*.rs.bk
 
-# Base de datos local y tickets generados
+# Base de datos local, respaldos, exportaciones, configuracion local y tickets generados
 *.db
 *.db-shm
 *.db-wal
 /tickets/
+/backups/
+/exports/
+config.json
 
 # Archivos de sistema / IDE
 .DS_Store

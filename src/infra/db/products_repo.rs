@@ -1,5 +1,5 @@
 use super::Database;
-use crate::domain::product::Product;
+use crate::domain::product::{Product, ProductPresentation};
 use rusqlite::{OptionalExtension, Result, Row, params};
 
 impl Database {
@@ -28,16 +28,35 @@ impl Database {
 
         let mut products = Vec::new();
         for row in rows {
-            let p = row?;
+            let mut p = row?;
             if search_trimmed.is_empty()
                 || p.name.to_lowercase().contains(&search_trimmed)
                 || p.barcode.to_lowercase().contains(&search_trimmed)
                 || p.category.to_lowercase().contains(&search_trimmed)
             {
+                p.presentations = self.list_presentations(p.id).unwrap_or_default();
                 products.push(p);
             }
         }
         Ok(products)
+    }
+
+    pub fn list_presentations(&self, product_id: i64) -> Result<Vec<ProductPresentation>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, label, units_per_pack, price
+             FROM product_presentations
+             WHERE product_id = ?1
+             ORDER BY sort_order ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![product_id], |r| {
+            Ok(ProductPresentation {
+                id: r.get(0)?,
+                label: r.get(1)?,
+                units_per_pack: r.get(2)?,
+                price: r.get(3)?,
+            })
+        })?;
+        rows.collect()
     }
 
     pub fn find_by_barcode(&self, barcode: &str) -> Result<Option<Product>> {
@@ -45,7 +64,8 @@ impl Database {
         if code.is_empty() {
             return Ok(None);
         }
-        self.conn
+        let mut opt = self
+            .conn
             .query_row(
                 "SELECT id, barcode, name, category, image_path, cost_price, unit_price, pack_price,
                         units_per_pack, pack_label, stock_units, min_stock
@@ -55,11 +75,24 @@ impl Database {
                 params![code],
                 map_product,
             )
-            .optional()
+            .optional()?;
+        if let Some(ref mut p) = opt {
+            p.presentations = self.list_presentations(p.id).unwrap_or_default();
+        }
+        Ok(opt)
     }
 
     pub fn upsert_product(&self, product: &Product) -> Result<i64> {
-        if product.id > 0 {
+        let first_pres = product.presentations.first();
+        let legacy_pack_price = first_pres.map(|x| x.price).unwrap_or(product.pack_price);
+        let legacy_units = first_pres
+            .map(|x| x.units_per_pack.max(1))
+            .unwrap_or(product.units_per_pack.max(1));
+        let legacy_label = first_pres
+            .map(|x| x.label.trim())
+            .unwrap_or(product.pack_label.trim());
+
+        let product_id = if product.id > 0 {
             self.conn.execute(
                 "UPDATE products
                  SET barcode = ?1, name = ?2, category = ?3, image_path = ?4, cost_price = ?5,
@@ -73,15 +106,15 @@ impl Database {
                     product.image_path.trim(),
                     product.cost_price,
                     product.unit_price,
-                    product.pack_price,
-                    product.units_per_pack.max(1),
-                    product.pack_label.trim(),
+                    legacy_pack_price,
+                    legacy_units,
+                    legacy_label,
                     product.stock_units,
                     product.min_stock,
                     product.id,
                 ],
             )?;
-            Ok(product.id)
+            product.id
         } else {
             self.conn.execute(
                 "INSERT INTO products (
@@ -95,15 +128,38 @@ impl Database {
                     product.image_path.trim(),
                     product.cost_price,
                     product.unit_price,
-                    product.pack_price,
-                    product.units_per_pack.max(1),
-                    product.pack_label.trim(),
+                    legacy_pack_price,
+                    legacy_units,
+                    legacy_label,
                     product.stock_units,
                     product.min_stock,
                 ],
             )?;
-            Ok(self.conn.last_insert_rowid())
+            self.conn.last_insert_rowid()
+        };
+
+        // Reemplaza la lista de presentaciones del producto
+        self.conn.execute(
+            "DELETE FROM product_presentations WHERE product_id = ?1",
+            params![product_id],
+        )?;
+        for (order, pres) in product.presentations.iter().enumerate() {
+            if !pres.label.trim().is_empty() && pres.price > 0.0 && pres.units_per_pack > 0 {
+                self.conn.execute(
+                    "INSERT INTO product_presentations (product_id, label, units_per_pack, price, sort_order)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        product_id,
+                        pres.label.trim(),
+                        pres.units_per_pack,
+                        pres.price,
+                        order as i32
+                    ],
+                )?;
+            }
         }
+
+        Ok(product_id)
     }
 
     pub fn delete_product(&self, id: i64) -> Result<()> {
@@ -144,5 +200,6 @@ fn map_product(row: &Row<'_>) -> Result<Product> {
         pack_label: row.get(9)?,
         stock_units: row.get(10)?,
         min_stock: row.get(11)?,
+        presentations: Vec::new(),
     })
 }

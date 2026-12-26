@@ -1,8 +1,8 @@
 use super::{PosRightMode, PosView};
 use crate::domain::money::format_soles;
-use crate::domain::sale::PaymentMethod;
+use crate::domain::sale::{PaymentMethod, ReceiptType};
 use crate::ui::motion::{DURATION_FAST, lerp};
-use crate::ui::tokens::{DANGER_COLOR, Palette, SUCCESS_COLOR, tint_bg};
+use crate::ui::tokens::{DANGER_COLOR, Palette, SUCCESS_COLOR, WARNING_COLOR, tint_bg};
 use crate::ui::AppIcon;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
@@ -32,8 +32,22 @@ pub fn render_checkout_view(view: &PosView, cx: &mut Context<PosView>) -> impl I
         .h(px(48.0))
         .border_b_1()
         .border_color(p.border)
-        .child(receipt_tab("Boleta de Venta", true, p))
-        .child(receipt_tab("Nota de Venta", false, p));
+        .child(receipt_tab(
+            "chk-rec-boleta",
+            "Boleta de Venta",
+            view.receipt_type == ReceiptType::Boleta,
+            ReceiptType::Boleta,
+            p,
+            cx,
+        ))
+        .child(receipt_tab(
+            "chk-rec-nota",
+            "Nota de Venta",
+            view.receipt_type == ReceiptType::NotaVenta,
+            ReceiptType::NotaVenta,
+            p,
+            cx,
+        ));
 
     let total_header = h_flex()
         .w_full()
@@ -175,6 +189,37 @@ pub fn render_checkout_view(view: &PosView, cx: &mut Context<PosView>) -> impl I
                     },
                 ),
         );
+
+        // Justo al costado de "Exacto": botón con ícono de teclado/pinpad clásico
+        if is_exact {
+            denom_row = denom_row.child(
+                h_flex()
+                    .id("denom-pinpad-btn")
+                    .cursor_pointer()
+                    .px_2p5()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(p.primary_soft)
+                    .border_1()
+                    .border_color(p.primary_border)
+                    .hover(move |s| s.border_color(p.primary).bg(p.surface_hover))
+                    .items_center()
+                    .justify_center()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_payment_pinpad(cx);
+                    }))
+                    .child(AppIcon::new(IconName::Keyboard).size(px(15.0)).color(p.primary))
+                    .with_animation(
+                        ("denom-pinpad-stagger", mode_seq * 100 + 99),
+                        Animation::new(Duration::from_millis(560)),
+                        move |el, delta| {
+                            let local = ((delta - 0.025) / span_t).clamp(0.0, 1.0);
+                            let eased = 1.0 - (1.0 - local).powi(4);
+                            el.opacity(eased).mt(px(lerp(12.0, 0.0, eased)))
+                        },
+                    ),
+            );
+        }
     }
 
     // Lista de "Métodos de pago seleccionados" temporales
@@ -400,7 +445,27 @@ pub fn render_checkout_view(view: &PosView, cx: &mut Context<PosView>) -> impl I
                                     p.text_muted
                                 })
                                 .child(format_soles(missing)),
-                        ),
+                        )
+                        .children((missing > 0.005).then(|| {
+                            if let Some(cust) = view.selected_customer.as_ref() {
+                                div()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_full()
+                                    .bg(tint_bg(rgb(WARNING_COLOR), 0.14))
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(rgb(WARNING_COLOR))
+                                    .child(format!("Se fiará a {}", cust.full_name()))
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_muted)
+                                    .child("(Sin cliente: no se puede fiar)")
+                                    .into_any_element()
+                            }
+                        })),
                 )
                 .child(
                     h_flex()
@@ -532,13 +597,27 @@ pub fn render_checkout_view(view: &PosView, cx: &mut Context<PosView>) -> impl I
         .child(bottom_bar)
 }
 
-fn receipt_tab(label: &'static str, active: bool, p: Palette) -> impl IntoElement {
+fn receipt_tab(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    kind: ReceiptType,
+    p: Palette,
+    cx: &mut Context<PosView>,
+) -> impl IntoElement {
     v_flex()
+        .id(id)
+        .cursor_pointer()
         .flex_1()
         .h_full()
         .items_center()
         .justify_between()
         .pt_3()
+        .hover(move |s| if active { s } else { s.bg(p.surface_hover) })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.receipt_type = kind;
+            cx.notify();
+        }))
         .child(
             div()
                 .text_xs()

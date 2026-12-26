@@ -1,8 +1,14 @@
 mod cash_repo;
+mod customers_repo;
 mod products_repo;
 mod sales_repo;
+#[cfg(test)]
+mod tests;
 
+use crate::infra::paths;
+use chrono::Local;
 use rusqlite::{Connection, Result, params};
+use std::fs;
 use std::path::PathBuf;
 
 pub struct Database {
@@ -11,16 +17,189 @@ pub struct Database {
 
 impl Database {
     pub fn open_default() -> Result<Self> {
-        let db_path = default_db_path();
-        let conn = Connection::open(db_path)?;
+        let db_path = paths::db_path();
+        let conn = Connection::open(&db_path)?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
-             PRAGMA foreign_keys = ON;",
+             PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 5000;",
         )?;
         let db = Self { conn };
         db.init_schema()?;
         db.seed_if_empty()?;
+        db.backup_daily_if_needed();
         Ok(db)
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 5000;",
+        )?;
+        let db = Self { conn };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    /// Crea un respaldo consistente (WAL-safe) de la BD en `backups/rustshop_YYYY-MM-DD.db`
+    /// una vez al día y conserva los últimos 14 respaldos.
+    fn backup_daily_if_needed(&self) {
+        let dir = paths::backups_dir();
+        if fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        let target = dir.join(format!("rustshop_{today}.db"));
+        if target.exists() {
+            return;
+        }
+        let target_str = target.to_string_lossy().replace('\'', "''");
+        let _ = self
+            .conn
+            .execute(&format!("VACUUM INTO '{target_str}'"), []);
+        Self::prune_old_backups(&dir, 14);
+    }
+
+    /// Respaldo manual inmediato bajo demanda (desde Ajustes).
+    pub fn backup_now(&self) -> std::result::Result<PathBuf, String> {
+        let dir = paths::backups_dir();
+        fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear carpeta backups: {e}"))?;
+        let stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+        let target = dir.join(format!("rustshop_manual_{stamp}.db"));
+        let target_str = target.to_string_lossy().replace('\'', "''");
+        self.conn
+            .execute(&format!("VACUUM INTO '{target_str}'"), [])
+            .map_err(|e| format!("Error creando respaldo SQLite: {e}"))?;
+        Self::prune_old_backups(&dir, 20);
+        Ok(target)
+    }
+
+    fn prune_old_backups(dir: &PathBuf, keep: usize) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.extension().is_some_and(|ext| ext == "db"))
+            .collect();
+        files.sort();
+        if files.len() > keep {
+            for old in &files[..files.len() - keep] {
+                let _ = fs::remove_file(old);
+            }
+        }
+    }
+
+    /// Exporta todas las ventas a un archivo CSV compatible con Excel (UTF-8 con BOM).
+    pub fn export_sales_csv(&self) -> std::result::Result<PathBuf, String> {
+        let dir = paths::exports_dir();
+        fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear carpeta exports: {e}"))?;
+        let stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+        let path = dir.join(format!("ventas_{stamp}.csv"));
+
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, created_at, receipt_type, status, customer_name, customer_dni,
+                        payment_method, total, discount, credit_amount, total_cost, items_count
+                 FROM sales
+                 ORDER BY id DESC",
+            )
+            .map_err(|e| format!("Error consultando ventas: {e}"))?;
+
+        let mut csv = String::from("\u{FEFF}ID,Fecha,Comprobante,Estado,Cliente,DNI,MetodoPago,Total,Descuento,Fiado,Costo,Items\n");
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, f64>(7)?,
+                    r.get::<_, f64>(8)?,
+                    r.get::<_, f64>(9)?,
+                    r.get::<_, f64>(10)?,
+                    r.get::<_, i32>(11)?,
+                ))
+            })
+            .map_err(|e| format!("Error leyendo ventas: {e}"))?;
+
+        for row in rows.flatten() {
+            csv.push_str(&format!(
+                "{},{},{},{},{},{},{},{:.2},{:.2},{:.2},{:.2},{}\n",
+                row.0,
+                csv_escape(&row.1),
+                csv_escape(&row.2),
+                csv_escape(&row.3),
+                csv_escape(&row.4),
+                csv_escape(&row.5),
+                csv_escape(&row.6),
+                row.7,
+                row.8,
+                row.9,
+                row.10,
+                row.11
+            ));
+        }
+
+        fs::write(&path, csv).map_err(|e| format!("Error escribiendo CSV: {e}"))?;
+        Ok(path)
+    }
+
+    /// Exporta el inventario activo a un archivo CSV compatible con Excel (UTF-8 con BOM).
+    pub fn export_inventory_csv(&self) -> std::result::Result<PathBuf, String> {
+        let dir = paths::exports_dir();
+        fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear carpeta exports: {e}"))?;
+        let stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+        let path = dir.join(format!("inventario_{stamp}.csv"));
+
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, barcode, name, category, cost_price, unit_price, stock_units, min_stock
+                 FROM products
+                 WHERE active = 1
+                 ORDER BY category ASC, name ASC",
+            )
+            .map_err(|e| format!("Error consultando inventario: {e}"))?;
+
+        let mut csv = String::from("\u{FEFF}ID,CodigoBarras,Producto,Categoria,Costo,PrecioUnitario,Stock,StockMinimo\n");
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, f64>(4)?,
+                    r.get::<_, f64>(5)?,
+                    r.get::<_, i32>(6)?,
+                    r.get::<_, i32>(7)?,
+                ))
+            })
+            .map_err(|e| format!("Error leyendo inventario: {e}"))?;
+
+        for row in rows.flatten() {
+            csv.push_str(&format!(
+                "{},{},{},{},{:.2},{:.2},{},{}\n",
+                row.0,
+                csv_escape(&row.1),
+                csv_escape(&row.2),
+                csv_escape(&row.3),
+                row.4,
+                row.5,
+                row.6,
+                row.7
+            ));
+        }
+
+        fs::write(&path, csv).map_err(|e| format!("Error escribiendo CSV: {e}"))?;
+        Ok(path)
     }
 
     fn init_schema(&self) -> Result<()> {
@@ -84,15 +263,152 @@ impl Database {
                 kind            TEXT NOT NULL,
                 amount          REAL NOT NULL,
                 description     TEXT NOT NULL
-            );",
+            );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key             TEXT PRIMARY KEY,
+                value           TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS credit_entries (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at      TEXT NOT NULL,
+                customer        TEXT NOT NULL,
+                note            TEXT NOT NULL DEFAULT '',
+                amount          REAL NOT NULL,
+                paid            INTEGER NOT NULL DEFAULT 0,
+                paid_at         TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS product_presentations (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id      INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+                label           TEXT NOT NULL,
+                units_per_pack  INTEGER NOT NULL DEFAULT 1,
+                price           REAL NOT NULL DEFAULT 0.0,
+                sort_order      INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_presentations_product ON product_presentations(product_id);
+
+            CREATE TABLE IF NOT EXISTS customers (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                first_name      TEXT NOT NULL,
+                last_name       TEXT NOT NULL DEFAULT '',
+                dni             TEXT NOT NULL DEFAULT '',
+                birth_date      TEXT NOT NULL DEFAULT '',
+                phone           TEXT NOT NULL DEFAULT '',
+                created_at      TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sale_payments (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                sale_id         INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+                method          TEXT NOT NULL,
+                amount          REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS credit_payments (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                credit_id       INTEGER NOT NULL REFERENCES credit_entries(id) ON DELETE CASCADE,
+                cash_session_id INTEGER REFERENCES cash_sessions(id),
+                created_at      TEXT NOT NULL,
+                amount          REAL NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sale_payments_sale ON sale_payments(sale_id);
+            CREATE INDEX IF NOT EXISTS idx_credit_payments_credit ON credit_payments(credit_id);
+            CREATE INDEX IF NOT EXISTS idx_credit_payments_session ON credit_payments(cash_session_id);
+            CREATE INDEX IF NOT EXISTS idx_customers_dni ON customers(dni);
+            CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(first_name, last_name);
+            CREATE INDEX IF NOT EXISTS idx_credit_entries_paid ON credit_entries(paid);",
         )?;
 
-        // Migración segura para bases de datos existentes sin la columna image_path
-        let _ = self.conn.execute(
+        // Migraciones seguras para bases de datos existentes (no borran datos previos)
+        let migrations = [
             "ALTER TABLE products ADD COLUMN image_path TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE sales ADD COLUMN cash_session_id INTEGER REFERENCES cash_sessions(id)",
+            "ALTER TABLE sales ADD COLUMN discount REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE sales ADD COLUMN status TEXT NOT NULL DEFAULT 'Completada'",
+            "ALTER TABLE sale_items ADD COLUMN category_snapshot TEXT NOT NULL DEFAULT 'Otros'",
+            "ALTER TABLE cash_sessions ADD COLUMN user_name TEXT NOT NULL DEFAULT 'Cajero Principal'",
+            "ALTER TABLE cash_sessions ADD COLUMN shift_name TEXT NOT NULL DEFAULT 'Turno Mañana'",
+            "ALTER TABLE cash_sessions ADD COLUMN expected_cash REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE cash_sessions ADD COLUMN difference REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE cash_sessions ADD COLUMN total_sales REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE cash_sessions ADD COLUMN cash_sales REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE cash_sessions ADD COLUMN yape_sales REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE cash_sessions ADD COLUMN card_sales REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE cash_sessions ADD COLUMN credits_collected REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE cash_sessions ADD COLUMN total_profit REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE cash_sessions ADD COLUMN sales_count INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE credit_entries ADD COLUMN created_session_id INTEGER REFERENCES cash_sessions(id)",
+            "ALTER TABLE credit_entries ADD COLUMN paid_session_id INTEGER REFERENCES cash_sessions(id)",
+            "ALTER TABLE credit_entries ADD COLUMN customer_id INTEGER REFERENCES customers(id)",
+            "ALTER TABLE credit_entries ADD COLUMN sale_id INTEGER REFERENCES sales(id)",
+            "ALTER TABLE sales ADD COLUMN customer_id INTEGER REFERENCES customers(id)",
+            "ALTER TABLE sales ADD COLUMN customer_name TEXT NOT NULL DEFAULT 'CLIENTE GENÉRICO'",
+            "ALTER TABLE sales ADD COLUMN customer_dni TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE sales ADD COLUMN customer_phone TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE sales ADD COLUMN credit_amount REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE sales ADD COLUMN receipt_type TEXT NOT NULL DEFAULT 'Boleta de Venta'",
+            "ALTER TABLE sales ADD COLUMN voided_at TEXT",
+            "ALTER TABLE credit_entries ADD COLUMN paid_amount REAL NOT NULL DEFAULT 0.0",
+        ];
+        for sql in migrations {
+            let _ = self.conn.execute(sql, []);
+        }
+        let _ = self.conn.execute(
+            "UPDATE credit_entries SET paid_amount = amount WHERE paid = 1 AND paid_amount = 0.0",
+            [],
+        );
+        let _ = self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_credit_entries_customer ON credit_entries(customer_id)",
+            [],
+        );
+        let _ = self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sales_session ON sales(cash_session_id)",
             [],
         );
 
+        // Migración automática única: pasar paquetes legacy (`pack_price > 0`) a `product_presentations`
+        let pres_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM product_presentations", [], |r| r.get(0))
+            .unwrap_or(0);
+        if pres_count == 0 {
+            let _ = self.conn.execute(
+                "INSERT INTO product_presentations (product_id, label, units_per_pack, price, sort_order)
+                 SELECT id,
+                        CASE WHEN TRIM(pack_label) = '' THEN 'Paquete' ELSE pack_label END,
+                        units_per_pack,
+                        pack_price,
+                        0
+                 FROM products
+                 WHERE active = 1 AND pack_price > 0.0 AND units_per_pack > 1",
+                [],
+            );
+        }
+
+        Ok(())
+    }
+
+    pub fn get_setting(&self, key: &str) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .ok()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
         Ok(())
     }
 
@@ -145,17 +461,10 @@ impl Database {
     }
 }
 
-fn default_db_path() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let is_target_dir = dir
-            .to_string_lossy()
-            .to_lowercase()
-            .contains("target\\debug");
-        if !is_target_dir {
-            return dir.join("rustshop.db");
-        }
+fn csv_escape(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
     }
-    PathBuf::from("rustshop.db")
 }

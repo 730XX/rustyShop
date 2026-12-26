@@ -1,14 +1,15 @@
 use crate::ui::icon::AppIcon;
 use crate::ui::motion::{DURATION_FAST, DURATION_NORMAL, lerp};
 use crate::ui::tokens::{
-    DANGER_COLOR, INFO_COLOR, Palette, SUCCESS_COLOR, WARNING_COLOR, tint_bg,
+    DANGER_COLOR, FONT_HEADING, INFO_COLOR, Palette, SUCCESS_COLOR, WARNING_COLOR, tint_bg,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::IntoElement;
 use gpui_kit::*;
 use std::rc::Rc;
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlertKind {
     Success,
@@ -41,6 +42,7 @@ impl AlertData {
         }
     }
 
+    #[allow(dead_code)]
     pub fn success(title: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             kind: AlertKind::Success,
@@ -83,7 +85,7 @@ impl AlertDialog {
 
 impl RenderOnce for AlertDialog {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = Palette::from_theme(cx.theme());
+        let p = Palette::from_app(cx);
         let (accent, icon) = match self.data.kind {
             AlertKind::Success => (rgb(SUCCESS_COLOR), IconName::CircleCheck),
             AlertKind::Warning => (rgb(WARNING_COLOR), IconName::TriangleAlert),
@@ -138,7 +140,9 @@ impl RenderOnce for AlertDialog {
             .items_center()
             .gap_3()
             // Evita que clic dentro de la tarjeta cierre el modal por propagación al backdrop
-            .on_click(|_, _, _| {})
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .size(px(58.0))
@@ -153,6 +157,7 @@ impl RenderOnce for AlertDialog {
             )
             .child(
                 div()
+                    .font_family(FONT_HEADING)
                     .text_base()
                     .font_bold()
                     .text_center()
@@ -181,6 +186,10 @@ impl RenderOnce for AlertDialog {
             .id("alert-dialog-backdrop")
             .absolute()
             .inset_0()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
             .justify_center()

@@ -1,5 +1,6 @@
 use crate::domain::money::CURRENCY;
 use crate::domain::sale::{PaymentMethod, SaleItemRecord, SaleRecord};
+use crate::infra::paths;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -17,8 +18,25 @@ pub fn format_ticket_text(sale: &SaleRecord, items: &[SaleItemRecord]) -> String
     out.push('\n');
     out.push_str(sep);
     out.push_str(&format!("Ticket #: {:06}\n", sale.id));
+    out.push_str(&format!("Tipo:     {}\n", sale.receipt_type.as_str()));
     out.push_str(&format!("Fecha:    {}\n", sale.created_at));
-    out.push_str(&format!("Pago:     {}\n", sale.payment_method.as_str()));
+    out.push_str(&format!("Cliente:  {}\n", truncate(&sale.customer_name, 22)));
+    if !sale.customer_dni.trim().is_empty() {
+        out.push_str(&format!("DNI:      {}\n", sale.customer_dni));
+    }
+    if sale.payments.len() > 1 {
+        out.push_str("Pago:     Mixto\n");
+        for sp in &sale.payments {
+            out.push_str(&pad_left_right(
+                &format!("  {}", sp.method.as_str()),
+                &format!("{CURRENCY} {:.2}", sp.amount),
+                32,
+            ));
+            out.push('\n');
+        }
+    } else {
+        out.push_str(&format!("Pago:     {}\n", sale.payment_method.as_str()));
+    }
     out.push_str(sep);
     out.push_str("CANT  DESCRIPCION        SUBTOT\n");
     out.push_str(sep);
@@ -41,7 +59,20 @@ pub fn format_ticket_text(sale: &SaleRecord, items: &[SaleItemRecord]) -> String
     ));
     out.push('\n');
 
-    if sale.payment_method == PaymentMethod::Efectivo {
+    if sale.credit_amount > 0.005 {
+        out.push_str(&pad_left_right(
+            "Pagado ahora:",
+            &format!("{CURRENCY} {:.2}", sale.cash_received),
+            32,
+        ));
+        out.push('\n');
+        out.push_str(&pad_left_right(
+            "FIADO:",
+            &format!("{CURRENCY} {:.2}", sale.credit_amount),
+            32,
+        ));
+        out.push('\n');
+    } else if sale.payment_method == PaymentMethod::Efectivo {
         out.push_str(&pad_left_right(
             "Recibido:",
             &format!("{CURRENCY} {:.2}", sale.cash_received),
@@ -78,7 +109,7 @@ pub fn build_escpos_bytes(sale: &SaleRecord, items: &[SaleItemRecord]) -> Vec<u8
 
 /// Guarda el ticket en `tickets/ticket_XXXXXX.txt` y `.escpos`, y devuelve la ruta.
 pub fn save_ticket_file(sale: &SaleRecord, items: &[SaleItemRecord]) -> std::io::Result<PathBuf> {
-    let dir = PathBuf::from("tickets");
+    let dir = paths::tickets_dir();
     fs::create_dir_all(&dir)?;
     let txt_path = dir.join(format!("ticket_{:06}.txt", sale.id));
     let bin_path = dir.join(format!("ticket_{:06}.escpos", sale.id));

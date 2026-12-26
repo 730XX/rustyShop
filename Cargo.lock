@@ -5943,7 +5943,7 @@ dependencies = [
 
 [[package]]
 name = "rustshop"
-version = "0.1.0"
+version = "0.27.0"
 dependencies = [
  "chrono",
  "gpui-kit",
@@ -5951,6 +5951,7 @@ dependencies = [
  "raw-window-handle",
  "rusqlite",
  "serde",
+ "serde_json",
  "smallvec",
  "windows-sys 0.61.2",
 ]

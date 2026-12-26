@@ -13,9 +13,22 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
-            // Modo Claro limpio por defecto (estilo POS profesional)
-            Theme::change(ThemeMode::Light, None, cx);
-            ui::tokens::ThemeMotion::init(cx, false);
+            // Cargar fuentes embebidas (Inter + Plus Jakarta Sans)
+            ui::tokens::load_app_fonts(cx);
+            // Cargar preferencias de estación desde `config.json` antes de abrir la ventana
+            let cfg = infra::config::UiConfig::load();
+            let accent = ui::tokens::parse_hex_color(&cfg.accent_hex)
+                .unwrap_or(ui::tokens::DEFAULT_ACCENT_HEX);
+            let mode = if cfg.is_dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+            let initial_scale = cfg.ui_scale;
+            cx.set_global(cfg);
+            Theme::change(mode, None, cx);
+            ui::tokens::ThemeMotion::init(cx, mode.is_dark(), accent);
+            ui::tokens::apply_theme_tokens(cx, mode.is_dark());
 
             let bounds = Bounds::centered(None, size(px(1400.0), px(860.0)), cx);
             let options = WindowOptions {
@@ -28,7 +41,8 @@ fn main() {
                 ..Default::default()
             };
 
-            gpui_kit::open_window(options, cx, |window, cx| {
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                ui::tokens::ThemeMotion::set_scale(window, cx, initial_scale);
                 cx.new(|cx| AppShell::new(window, cx))
             })
             .detach_and_log_err(cx);

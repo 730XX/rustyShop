@@ -1,6 +1,6 @@
 [package]
 name = "rustshop"
-version = "0.1.0"
+version = "0.27.0"
 edition = "2024"
 description = "Sistema de Punto de Venta e Inventario para tiendita clásica en Rust + GPUI"
 
@@ -9,6 +9,7 @@ gpui-kit = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 image = { version = "0.25", default-features = false }
 smallvec = "1"
 raw-window-handle = "0.6"
@@ -17,6 +18,8 @@ raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

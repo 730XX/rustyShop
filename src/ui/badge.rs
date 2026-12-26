@@ -1,5 +1,8 @@
 use crate::domain::product::{Product, StockStatus};
-use crate::ui::tokens::{DANGER_COLOR, INFO_COLOR, Palette, SUCCESS_COLOR, WARNING_COLOR, tint_bg};
+use crate::ui::tokens::{
+    DANGER_COLOR, DANGER_DARK_FG, Palette, SUCCESS_COLOR, SUCCESS_DARK_FG, WARNING_COLOR,
+    WARNING_DARK_FG, tint_bg,
+};
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::prelude::IntoElement;
 use gpui_kit::*;
@@ -32,6 +35,10 @@ impl Badge {
         self
     }
 
+    pub fn neutral(self) -> Self {
+        self.tone(BadgeTone::Neutral)
+    }
+
     pub fn success(self) -> Self {
         self.tone(BadgeTone::Success)
     }
@@ -51,40 +58,53 @@ impl Badge {
 
 impl RenderOnce for Badge {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = Palette::from_theme(cx.theme());
-        let (bg, fg, border) = match self.tone {
-            BadgeTone::Neutral => (p.surface_inset, p.text_muted, p.border),
-            BadgeTone::Success => (
+        let is_dark = cx.theme().mode.is_dark();
+        let p = Palette::from_app(cx);
+        let (bg, fg, border) = match (self.tone, is_dark) {
+            (BadgeTone::Neutral, _) => (p.surface_inset, p.text_muted, p.border),
+            (BadgeTone::Success, false) => (
                 tint_bg(rgb(SUCCESS_COLOR), 0.12),
                 rgb(SUCCESS_COLOR).into(),
                 tint_bg(rgb(SUCCESS_COLOR), 0.28),
             ),
-            BadgeTone::Warning => (
+            (BadgeTone::Success, true) => (
+                tint_bg(rgb(SUCCESS_DARK_FG), 0.18),
+                rgb(SUCCESS_DARK_FG).into(),
+                tint_bg(rgb(SUCCESS_DARK_FG), 0.44),
+            ),
+            (BadgeTone::Warning, false) => (
                 tint_bg(rgb(WARNING_COLOR), 0.12),
                 rgb(WARNING_COLOR).into(),
                 tint_bg(rgb(WARNING_COLOR), 0.30),
             ),
-            BadgeTone::Danger => (
+            (BadgeTone::Warning, true) => (
+                tint_bg(rgb(WARNING_DARK_FG), 0.18),
+                rgb(WARNING_DARK_FG).into(),
+                tint_bg(rgb(WARNING_DARK_FG), 0.44),
+            ),
+            (BadgeTone::Danger, false) => (
                 tint_bg(rgb(DANGER_COLOR), 0.12),
                 rgb(DANGER_COLOR).into(),
                 tint_bg(rgb(DANGER_COLOR), 0.30),
             ),
-            BadgeTone::Info => (
-                tint_bg(rgb(INFO_COLOR), 0.10),
-                rgb(INFO_COLOR).into(),
-                tint_bg(rgb(INFO_COLOR), 0.26),
+            (BadgeTone::Danger, true) => (
+                tint_bg(rgb(DANGER_DARK_FG), 0.18),
+                rgb(DANGER_DARK_FG).into(),
+                tint_bg(rgb(DANGER_DARK_FG), 0.44),
             ),
+            (BadgeTone::Info, false) => (p.primary_soft, p.primary, p.primary_border),
+            (BadgeTone::Info, true) => (p.primary_soft, p.primary_hover, p.primary_border),
         };
 
         div()
-            .px_2()
+            .px_2p5()
             .py_0p5()
             .rounded_full()
             .bg(bg)
             .border_1()
             .border_color(border)
             .text_xs()
-            .font_medium()
+            .font_semibold()
             .text_color(fg)
             .child(self.label)
     }

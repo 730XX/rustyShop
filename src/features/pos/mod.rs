@@ -3,14 +3,21 @@ mod checkout_view;
 mod product_card;
 mod sale_success_view;
 
+use crate::domain::customer::Customer;
 use crate::domain::money::{format_soles, parse_money};
 use crate::domain::product::{PRODUCT_CATEGORIES, Product};
-use crate::domain::sale::{CartItem, PaymentMethod, SaleItemRecord, SaleRecord, SaleUnitMode};
+use crate::domain::sale::{
+    CartItem, PaymentMethod, ReceiptType, SaleItemRecord, SaleRecord, SaleUnitMode,
+};
+use crate::infra::config::UiConfig;
 use crate::infra::ticket::{print_ticket_windows, save_ticket_file};
 use crate::state::store::{AppStore, StoreEvent};
 use crate::ui::motion::{DURATION_NORMAL, lerp};
-use crate::ui::tokens::Palette;
-use crate::ui::{AppIcon, EmptyState, SearchBar};
+use crate::ui::tokens::{Palette, ThemeMotion};
+use crate::ui::{
+    AlertData, AppIcon, ConfirmData, CustomerModal, EmptyState, LottiePlayer, OpenCashPinpadModal,
+    PresentationsModal, SearchBar,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
@@ -48,7 +55,10 @@ pub enum PosRightMode {
 
 pub struct PosView {
     pub store: Entity<AppStore>,
-    pub search_input: Entity<InputState>,
+    pub customer_search_input: Entity<InputState>,
+    pub customer_results: Vec<Customer>,
+    pub customer_dropdown_open: bool,
+    pub selected_customer: Option<Customer>,
     pub catalog_search_input: Entity<InputState>,
     pub prev_catalog_tab: CatalogTab,
     pub catalog_tab: CatalogTab,
@@ -64,17 +74,29 @@ pub struct PosView {
     pub filtered_products: Vec<Product>,
     pub cart: Vec<CartItem>,
     pub payment_method: PaymentMethod,
+    pub receipt_type: ReceiptType,
     pub pending_payments: Vec<PendingPayment>,
     pub next_payment_id: usize,
     pub cash_received_input: Entity<InputState>,
     pub last_sale: Option<(SaleRecord, Vec<SaleItemRecord>)>,
+    pub success_lottie: Entity<LottiePlayer>,
+    pub pinpad_modal: Entity<OpenCashPinpadModal>,
+    pub presentations_modal: Entity<PresentationsModal>,
+    pub customer_modal: Entity<CustomerModal>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl PosView {
-    pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Escanear código o buscar rápido...")
+    pub fn new(
+        store: Entity<AppStore>,
+        pinpad_modal: Entity<OpenCashPinpadModal>,
+        presentations_modal: Entity<PresentationsModal>,
+        customer_modal: Entity<CustomerModal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let customer_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Buscar cliente (nombre o DNI)...")
         });
         let catalog_search_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -83,24 +105,28 @@ impl PosView {
         let cash_received_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Efectivo recibido (S/)"));
 
-        let sub_search = cx.subscribe_in(
-            &search_input,
+        let sub_cust_search = cx.subscribe_in(
+            &customer_search_input,
             window,
             |this, state, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    let q = state.read(cx).value().to_string();
-                    if !q.trim().is_empty() {
-                        this.switch_catalog_tab(CatalogTab::AllProducts, cx);
-                        if this.right_mode != PosRightMode::Catalog {
-                            this.switch_right_mode(PosRightMode::Catalog, -18.0, cx);
-                        }
+                    let q = state.read(cx).value().trim().to_string();
+                    if q.is_empty() {
+                        this.customer_dropdown_open = false;
+                        this.customer_results.clear();
+                    } else {
+                        this.refresh_customer_results(cx);
+                        this.customer_dropdown_open = true;
                     }
-                    this.reload_products(cx);
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
-                    let q = state.read(cx).value().to_string();
-                    this.handle_barcode_or_quick_add(&q, window, cx);
+                    let q = state.read(cx).value().trim().to_string();
+                    if !q.is_empty() {
+                        if let Some(first) = this.customer_results.first().cloned() {
+                            this.select_customer(first, window, cx);
+                        }
+                    }
                 }
                 _ => {}
             },
@@ -115,15 +141,26 @@ impl PosView {
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
-                    let q = state.read(cx).value().to_string();
-                    if let Some(first) = this.filtered_products.first().cloned() {
-                        this.add_to_cart(first.clone(), SaleUnitMode::Unit, cx);
-                        let msg = format!("Agregado: {}", first.name);
+                    let q = state.read(cx).value().trim().to_string();
+                    if q.is_empty() {
+                        return;
+                    }
+                    let by_barcode = this
+                        .store
+                        .read(cx)
+                        .db()
+                        .find_by_barcode(&q)
+                        .ok()
+                        .flatten();
+                    if let Some(prod) = by_barcode.or_else(|| this.filtered_products.first().cloned())
+                    {
+                        this.add_to_cart(prod.clone(), SaleUnitMode::Unit, cx);
+                        let msg = format!("Agregado: {}", prod.name);
                         this.store.update(cx, |s, cx| s.toast_ok(msg, cx));
                         state.update(cx, |s, cx| s.set_value("", window, cx));
                         this.reload_products(cx);
                         cx.notify();
-                    } else if !q.trim().is_empty() {
+                    } else {
                         this.store.update(cx, |s, cx| {
                             s.toast_err(format!("No se encontró '{q}'"), cx)
                         });
@@ -146,13 +183,27 @@ impl PosView {
         let sub_store = cx.subscribe(&store, |this, _, event: &StoreEvent, cx| {
             if matches!(event, StoreEvent::DataChanged) {
                 this.reload_products(cx);
+                this.refresh_customer_results(cx);
                 cx.notify();
             }
         });
 
+        let success_lottie = cx.new(|_| {
+            LottiePlayer::from_json(
+                include_str!("../../../assets/animations/successfully-done.json"),
+                px(164.0),
+            )
+            .expect("successfully-done.json válido")
+            .stop_at_frame(76.0)
+            .speed(1.15)
+        });
+
         let mut view = Self {
             store,
-            search_input,
+            customer_search_input,
+            customer_results: Vec::new(),
+            customer_dropdown_open: false,
+            selected_customer: None,
             catalog_search_input,
             prev_catalog_tab: CatalogTab::Categories,
             catalog_tab: CatalogTab::Categories,
@@ -168,13 +219,19 @@ impl PosView {
             filtered_products: Vec::new(),
             cart: Vec::new(),
             payment_method: PaymentMethod::Efectivo,
+            receipt_type: ReceiptType::Boleta,
             pending_payments: Vec::new(),
             next_payment_id: 1,
             cash_received_input,
             last_sale: None,
-            _subscriptions: vec![sub_search, sub_cat_search, sub_cash, sub_store],
+            success_lottie,
+            pinpad_modal,
+            presentations_modal,
+            customer_modal,
+            _subscriptions: vec![sub_cust_search, sub_cat_search, sub_cash, sub_store],
         };
         view.reload_products(cx);
+        view.refresh_customer_results(cx);
         view
     }
 
@@ -206,12 +263,10 @@ impl PosView {
     }
 
     pub fn reload_products(&mut self, cx: &App) {
-        let left_q = self.search_input.read(cx).value().trim().to_string();
-        let cat_q = self.catalog_search_input.read(cx).value().trim().to_string();
-        let effective_q = if self.catalog_tab == CatalogTab::AllProducts && !cat_q.is_empty() {
-            cat_q
+        let effective_q = if self.catalog_tab == CatalogTab::AllProducts {
+            self.catalog_search_input.read(cx).value().trim().to_string()
         } else {
-            left_q
+            String::new()
         };
 
         let db = self.store.read(cx).db();
@@ -227,64 +282,120 @@ impl PosView {
         }
     }
 
-    pub fn handle_barcode_or_quick_add(
-        &mut self,
-        query: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-
-        let found = self
-            .store
-            .read(cx)
-            .db()
-            .find_by_barcode(trimmed)
-            .ok()
-            .flatten();
-        if let Some(product) = found {
-            self.add_to_cart(product.clone(), SaleUnitMode::Unit, cx);
-            let msg = format!(
-                "Escaneado: {} ({})",
-                product.name,
-                format_soles(product.unit_price)
-            );
-            self.store.update(cx, |s, cx| s.toast_ok(msg, cx));
-            self.search_input
-                .update(cx, |s, cx| s.set_value("", window, cx));
-            self.reload_products(cx);
-            cx.notify();
-            return;
-        }
-
-        if let Some(first) = self.filtered_products.first().cloned() {
-            self.add_to_cart(first.clone(), SaleUnitMode::Unit, cx);
-            let msg = format!("Agregado: {}", first.name);
-            self.store.update(cx, |s, cx| s.toast_ok(msg, cx));
-            self.search_input
-                .update(cx, |s, cx| s.set_value("", window, cx));
-            self.reload_products(cx);
-            cx.notify();
-        } else {
-            let msg = format!("No se encontró producto para '{trimmed}'");
-            self.store.update(cx, |s, cx| s.toast_err(msg, cx));
+    pub fn refresh_customer_results(&mut self, cx: &App) {
+        let q = self.customer_search_input.read(cx).value().trim().to_string();
+        if let Ok(list) = self.store.read(cx).db().search_customers(&q, 6) {
+            self.customer_results = list;
         }
     }
 
+    pub fn select_customer(
+        &mut self,
+        customer: Customer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = customer.full_name();
+        self.selected_customer = Some(customer);
+        self.customer_dropdown_open = false;
+        self.customer_search_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.store
+            .update(cx, |s, cx| s.toast_ok(format!("Cliente seleccionado: {name}"), cx));
+        cx.notify();
+    }
+
+    pub fn clear_customer(&mut self, cx: &mut Context<Self>) {
+        self.selected_customer = None;
+        self.customer_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn open_new_customer_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prefill = self.customer_search_input.read(cx).value().trim().to_string();
+        self.open_new_customer_modal_prefilled(prefill, window, cx);
+    }
+
+    pub fn open_new_customer_modal_prefilled(
+        &mut self,
+        prefill: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.customer_dropdown_open = false;
+        self.customer_search_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        let pos_entity = cx.entity().clone();
+        self.customer_modal.update(cx, |modal, cx| {
+            modal.show_with_prefill(
+                &prefill,
+                window,
+                move |cust, cx| {
+                    pos_entity.update(cx, |this, cx| {
+                        this.selected_customer = Some(cust);
+                        this.customer_dropdown_open = false;
+                        this.refresh_customer_results(cx);
+                        cx.notify();
+                    });
+                },
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
+    pub fn open_edit_customer_modal(
+        &mut self,
+        customer: Customer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.customer_dropdown_open = false;
+        self.customer_search_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        let pos_entity = cx.entity().clone();
+        self.customer_modal.update(cx, |modal, cx| {
+            modal.show_edit(
+                customer,
+                window,
+                move |updated, cx| {
+                    pos_entity.update(cx, |this, cx| {
+                        this.selected_customer = Some(updated);
+                        this.customer_dropdown_open = false;
+                        this.refresh_customer_results(cx);
+                        cx.notify();
+                    });
+                },
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
+    pub fn open_presentations_modal(&mut self, product: Product, cx: &mut Context<Self>) {
+        let pos_entity = cx.entity().clone();
+        self.presentations_modal.update(cx, |modal, cx| {
+            modal.show(
+                product,
+                move |prod, mode, cx| {
+                    pos_entity.update(cx, |this, cx| {
+                        this.add_to_cart(prod, mode, cx);
+                    });
+                },
+                cx,
+            );
+        });
+    }
+
     pub fn add_to_cart(&mut self, product: Product, mode: SaleUnitMode, cx: &mut Context<Self>) {
-        if product.stock_units <= 0 {
+        let allow_zero = self.store.read(cx).rules.allow_zero_stock;
+        if !allow_zero && product.stock_units <= 0 {
             let msg = format!("'{}' está agotado (stock 0).", product.name);
             self.store.update(cx, |s, cx| s.toast_err(msg, cx));
             return;
         }
 
-        let needed = match mode {
-            SaleUnitMode::Unit => 1,
-            SaleUnitMode::Pack => product.units_per_pack.max(1),
-        };
+        let needed = mode.units_per_item();
         let in_cart: i32 = self
             .cart
             .iter()
@@ -292,7 +403,7 @@ impl PosView {
             .map(|c| c.units_deducted())
             .sum();
 
-        if in_cart + needed > product.stock_units {
+        if !allow_zero && in_cart + needed > product.stock_units {
             let msg = format!(
                 "Stock insuficiente de '{}' (disponible: {} und.)",
                 product.name, product.stock_units
@@ -334,19 +445,17 @@ impl PosView {
             return;
         }
         if delta > 0 {
+            let allow_zero = self.store.read(cx).rules.allow_zero_stock;
             let pid = self.cart[idx].product.id;
             let max_stock = self.cart[idx].product.stock_units;
-            let step = match self.cart[idx].mode {
-                SaleUnitMode::Unit => delta,
-                SaleUnitMode::Pack => delta * self.cart[idx].product.units_per_pack.max(1),
-            };
+            let step = delta * self.cart[idx].mode.units_per_item();
             let current: i32 = self
                 .cart
                 .iter()
                 .filter(|c| c.product.id == pid)
                 .map(|c| c.units_deducted())
                 .sum();
-            if current + step > max_stock {
+            if !allow_zero && current + step > max_stock {
                 let msg = format!("Stock máximo alcanzado ({max_stock} und.)");
                 self.store.update(cx, |s, cx| s.toast_err(msg, cx));
                 return;
@@ -386,6 +495,22 @@ impl PosView {
         if listed > 0.0 { listed + typed } else { typed }
     }
 
+    pub fn open_payment_pinpad(&mut self, cx: &mut Context<Self>) {
+        let pos_entity = cx.entity().clone();
+        self.pinpad_modal.update(cx, |modal, cx| {
+            modal.show_amount_only(
+                move |amount, cx| {
+                    if amount > 0.0 {
+                        pos_entity.update(cx, |this, cx| {
+                            this.add_pending_payment(this.payment_method, amount, cx);
+                        });
+                    }
+                },
+                cx,
+            );
+        });
+    }
+
     pub fn complete_sale(
         &mut self,
         and_print: bool,
@@ -398,43 +523,150 @@ impl PosView {
             return;
         }
 
-        let total = self.cart_total();
-        let entered = self.total_paid_entered(cx);
-        let effective_method = self
-            .pending_payments
-            .last()
-            .map(|p| p.method)
-            .unwrap_or(self.payment_method);
-
-        let cash_received = if entered > 0.0 {
-            if entered < total - 0.001 {
-                let msg = format!(
-                    "Monto insuficiente: falta {}",
-                    format_soles(total - entered)
-                );
-                self.store.update(cx, |s, cx| s.toast_err(msg, cx));
-                return;
-            }
-            entered
-        } else {
-            total
-        };
-
-        let result = self
+        // Regla de negocio: obligatoriamente debe haber una caja abierta para vender
+        let open_session_id = self
             .store
             .read(cx)
             .db()
-            .record_sale(&self.cart, effective_method, cash_received);
+            .get_open_cash_session()
+            .ok()
+            .flatten()
+            .map(|s| s.id);
+        let Some(session_id) = open_session_id else {
+            self.store.update(cx, |s, cx| {
+                s.alert(
+                    AlertData::warning(
+                        "Caja cerrada",
+                        "Debes aperturar tu caja primero en el módulo de Caja antes de registrar una venta.",
+                    ),
+                    cx,
+                );
+            });
+            return;
+        };
+
+        let total = self.cart_total();
+        let paid = self.total_paid_entered(cx);
+        let mut payments: Vec<(PaymentMethod, f64)> = self
+            .pending_payments
+            .iter()
+            .map(|p| (p.method, p.amount))
+            .collect();
+        let typed_cash = self.parsed_cash_received(cx);
+        if typed_cash > 0.004 {
+            payments.push((self.payment_method, typed_cash));
+        }
+
+        if paid >= total - 0.001 {
+            self.execute_record_sale(
+                session_id,
+                payments,
+                0.0,
+                and_print,
+                Some(window),
+                cx,
+            );
+            return;
+        }
+
+        // Saldo impago (incluyendo S/ 0.00 sin ningún medio de pago) → Fiado automático
+        let credit_amount = (total - paid).max(0.0);
+        let Some(cust) = self.selected_customer.clone() else {
+            self.store.update(cx, |s, cx| {
+                s.alert(
+                    AlertData::warning(
+                        "Selecciona un cliente para fiar",
+                        format!(
+                            "Faltan {} por pagar y no se ha seleccionado ningún cliente. Busca o registra al cliente en el panel izquierdo para poder fiarle esta venta.",
+                            format_soles(credit_amount)
+                        ),
+                    ),
+                    cx,
+                );
+            });
+            return;
+        };
+
+        let pos_entity = cx.entity().clone();
+        let msg = if paid > 0.005 {
+            format!(
+                "Pagado ahora: {} · Saldo restante: {}.\n¿Registrar {} como FIADO para {}?",
+                format_soles(paid),
+                format_soles(credit_amount),
+                format_soles(credit_amount),
+                cust.full_name()
+            )
+        } else {
+            format!(
+                "No se registró ningún pago. ¿Registrar el total de {} como FIADO para {}?",
+                format_soles(credit_amount),
+                cust.full_name()
+            )
+        };
+        self.store.update(cx, |s, cx| {
+            s.confirm(
+                ConfirmData::danger(
+                    "¿Finalizar venta con fiado?",
+                    msg,
+                    "Sí, fiar y finalizar",
+                ),
+                move |cx| {
+                    let pays = payments.clone();
+                    pos_entity.update(cx, |this, cx| {
+                        this.execute_record_sale(
+                            session_id,
+                            pays,
+                            credit_amount,
+                            and_print,
+                            None,
+                            cx,
+                        );
+                    });
+                },
+                cx,
+            );
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_record_sale(
+        &mut self,
+        session_id: i64,
+        payments: Vec<(PaymentMethod, f64)>,
+        credit_amount: f64,
+        and_print: bool,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let customer_ref = self.selected_customer.clone();
+        let result = self.store.read(cx).db().record_sale(
+            session_id,
+            &self.cart,
+            &payments,
+            self.receipt_type,
+            0.0,
+            credit_amount,
+            customer_ref.as_ref(),
+        );
 
         match result {
             Ok((sale, items)) => {
                 let _ = save_ticket_file(&sale, &items);
-                let mut msg = format!(
-                    "Venta #{:06} finalizada — Total {} | Vuelto {}",
-                    sale.id,
-                    format_soles(sale.total),
-                    format_soles(sale.change_amount)
-                );
+                let mut msg = if sale.credit_amount > 0.005 {
+                    format!(
+                        "Venta #{:06} registrada con FIADO de {} ({})",
+                        sale.id,
+                        format_soles(sale.credit_amount),
+                        sale.customer_name
+                    )
+                } else {
+                    format!(
+                        "Venta #{:06} finalizada — Total {} | Vuelto {}",
+                        sale.id,
+                        format_soles(sale.total),
+                        format_soles(sale.change_amount)
+                    )
+                };
                 if and_print {
                     match print_ticket_windows(&sale, &items) {
                         Ok(_) => msg.push_str(" (Enviado a impresora)"),
@@ -444,13 +676,19 @@ impl PosView {
                 self.last_sale = Some((sale, items));
                 self.cart.clear();
                 self.pending_payments.clear();
-                self.cash_received_input
-                    .update(cx, |s, cx| s.set_value("", window, cx));
+                self.selected_customer = None;
+                self.customer_dropdown_open = false;
+                if let Some(win) = window {
+                    self.cash_received_input
+                        .update(cx, |s, cx| s.set_value("", win, cx));
+                    self.customer_search_input
+                        .update(cx, |s, cx| s.set_value("", win, cx));
+                }
                 self.store.update(cx, |s, cx| {
                     s.notify_data_changed(cx);
                     s.toast_ok(msg, cx);
                 });
-                // Transición a la pantalla dedicada de Venta Exitosa
+                self.success_lottie.update(cx, |lottie, cx| lottie.replay(cx));
                 self.switch_right_mode(PosRightMode::SaleSuccess, 18.0, cx);
             }
             Err(e) => {
@@ -519,20 +757,22 @@ impl PosView {
             .child(sliding_bar)
     }
 
-    /// Calcula el ancho exacto por tarjeta para llenar el 100% del panel derecho
-    /// en cualquier resolución (equivalente a CSS Grid `repeat(auto-fill, minmax(204px, 1fr))`).
-    fn compute_tile_width(window: &Window) -> f32 {
+    /// Calcula el número óptimo de columnas para CSS Grid nativo de GPUI
+    /// (llena exactamente el 100% del ancho disponible en cualquier resolución y escala).
+    fn compute_grid_cols(window: &Window, cx: &App) -> u16 {
+        let sc = ThemeMotion::current_scale(cx);
         let vp_w = f32::from(window.viewport_size().width);
-        // 80px rail + 360px panel pedido + 36px gaps/padding externos + 40px padding interno + 6px scrollbar
-        let inner_w = (vp_w - 80.0 - 360.0 - 36.0 - 40.0 - 6.0).max(220.0);
-        let gap = 12.0_f32;
-        let min_card_w = 204.0_f32;
-        let cols = ((inner_w + gap) / (min_card_w + gap)).floor().max(1.0);
-        ((inner_w - gap * (cols - 1.0)) / cols).floor().max(170.0)
+        let rail_w = UiConfig::get(cx).sidebar_width.clamp(72.0, 220.0);
+        let approx_panel = (vp_w - rail_w - 360.0 - 72.0 * sc).max(260.0);
+        let min_card_w = 176.0 * sc;
+        let gap = 12.0 * sc;
+        ((approx_panel + gap) / (min_card_w + gap))
+            .floor()
+            .clamp(2.0, 7.0) as u16
     }
 
-    fn render_category_grid(&self, tile_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut grid = h_flex().w_full().flex_wrap().gap_3().pb_4();
+    fn render_category_grid(&self, cols: u16, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut grid = div().grid().grid_cols(cols).w_full().gap_3().pb_4();
         for (idx, &cat) in PRODUCT_CATEGORIES.iter().enumerate() {
             let count = self
                 .all_products
@@ -541,7 +781,7 @@ impl PosView {
                 .count();
             let cat_s = cat.to_string();
             grid = grid.child(
-                CategoryTileCard::new(idx, tile_w, cat, count).on_select(cx.listener(
+                CategoryTileCard::new(idx, cat, count).on_select(cx.listener(
                     move |this, _, _, cx| {
                         this.selected_category = Some(cat_s.clone());
                         this.drill_seq += 1;
@@ -562,7 +802,7 @@ impl PosView {
             .child(grid)
     }
 
-    fn render_product_grid(&self, tile_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_product_grid(&self, cols: u16, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::at_zone(cx, 0.25);
 
         let search_header = (self.catalog_tab == CatalogTab::AllProducts).then(|| {
@@ -636,20 +876,17 @@ impl PosView {
                 )
                 .into_any_element()
         } else {
-            let mut grid = h_flex().w_full().flex_wrap().gap_3().pb_4();
+            let mut grid = div().grid().grid_cols(cols).w_full().gap_3().pb_4();
             for (idx, prod) in self.filtered_products.iter().enumerate() {
                 let p_u = prod.clone();
-                let p_k = prod.clone();
-                let mut tile = ProductTileCard::new(idx, tile_w, prod.clone()).on_add_unit(
-                    cx.listener(move |this, _, _, cx| {
+                let p_m = prod.clone();
+                let tile = ProductTileCard::new(idx, prod.clone())
+                    .on_add_unit(cx.listener(move |this, _, _, cx| {
                         this.add_to_cart(p_u.clone(), SaleUnitMode::Unit, cx);
-                    }),
-                );
-                if prod.has_pack() {
-                    tile = tile.on_add_pack(cx.listener(move |this, _, _, cx| {
-                        this.add_to_cart(p_k.clone(), SaleUnitMode::Pack, cx);
+                    }))
+                    .on_open_presentations(cx.listener(move |this, _, _, cx| {
+                        this.open_presentations_modal(p_m.clone(), cx);
                     }));
-                }
                 grid = grid.child(tile);
             }
 
@@ -675,7 +912,7 @@ impl PosView {
 
     fn render_right_panel(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::at_zone(cx, 0.32);
-        let tile_w = Self::compute_tile_width(window);
+        let cols = Self::compute_grid_cols(window, cx);
         let drill_from = self.drill_from_x;
         let mode_from = self.right_slide_from_x;
 
@@ -686,9 +923,9 @@ impl PosView {
             PosRightMode::Catalog => {
                 let inner = match (self.catalog_tab, &self.selected_category) {
                     (CatalogTab::Categories, None) => {
-                        self.render_category_grid(tile_w, cx).into_any_element()
+                        self.render_category_grid(cols, cx).into_any_element()
                     }
-                    _ => self.render_product_grid(tile_w, cx).into_any_element(),
+                    _ => self.render_product_grid(cols, cx).into_any_element(),
                 };
                 let drill_key = self.drill_seq * 10 + self.catalog_tab_seq;
                 v_flex()
@@ -705,7 +942,8 @@ impl PosView {
                             .child(inner)
                             .with_animation(
                                 ("pos-drill", drill_key),
-                                Animation::new(DURATION_NORMAL).with_easing(ease_out_quint()),
+                                Animation::new(UiConfig::anim_dur(cx, DURATION_NORMAL))
+                                    .with_easing(ease_out_quint()),
                                 move |el, delta| {
                                     el.opacity(delta).ml(px(lerp(drill_from, 0.0, delta)))
                                 },

@@ -1,7 +1,7 @@
 use crate::ui::icon::AppIcon;
 use crate::ui::tokens::Palette;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, v_flex};
+use gpui_kit::component::{StyledExt as _, v_flex};
 use gpui_kit::prelude::IntoElement;
 use gpui_kit::*;
 
@@ -33,6 +33,7 @@ impl EmptyState {
         self
     }
 
+    #[allow(dead_code)]
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.footer = Some(footer.into_any_element());
         self
@@ -41,7 +42,7 @@ impl EmptyState {
 
 impl RenderOnce for EmptyState {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = Palette::from_theme(cx.theme());
+        let p = Palette::from_app(cx);
         v_flex()
             .flex_1()
             .min_h_0()

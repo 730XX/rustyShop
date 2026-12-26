@@ -2,7 +2,7 @@ use crate::state::store::ToastMessage;
 use crate::ui::icon::AppIcon;
 use crate::ui::tokens::{DANGER_COLOR, Palette, SUCCESS_COLOR, tint_bg};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex};
+use gpui_kit::component::{StyledExt as _, h_flex};
 use gpui_kit::prelude::IntoElement;
 use gpui_kit::*;
 use std::time::Duration;
@@ -32,7 +32,7 @@ impl ToastBanner {
 
 impl RenderOnce for ToastBanner {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = Palette::from_theme(cx.theme());
+        let p = Palette::from_app(cx);
         let (accent, icon) = if self.toast.is_error {
             (rgb(DANGER_COLOR), IconName::CircleAlert)
         } else {

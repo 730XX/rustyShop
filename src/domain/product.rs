@@ -11,6 +11,14 @@ pub const PRODUCT_CATEGORIES: &[&str] = &[
     "Otros",
 ];
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProductPresentation {
+    pub id: i64,
+    pub label: String,
+    pub units_per_pack: i32,
+    pub price: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Product {
     pub id: i64,
@@ -25,6 +33,8 @@ pub struct Product {
     pub pack_label: String,
     pub stock_units: i32,
     pub min_stock: i32,
+    #[serde(default)]
+    pub presentations: Vec<ProductPresentation>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +46,12 @@ pub enum StockStatus {
 
 impl Product {
     pub fn has_pack(&self) -> bool {
-        self.pack_price > 0.0 && self.units_per_pack > 1
+        !self.presentations.is_empty() || (self.pack_price > 0.0 && self.units_per_pack > 1)
+    }
+
+    #[allow(dead_code)]
+    pub fn has_presentations(&self) -> bool {
+        !self.presentations.is_empty()
     }
 
     pub fn stock_status(&self) -> StockStatus {
