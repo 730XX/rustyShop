@@ -81,3 +81,20 @@ pub struct CategorySalesStat {
     pub total: f64,
     pub units: i32,
 }
+
+#[derive(Debug, Clone, Default)]
+pub struct DateRangeReport {
+    pub sales_count: i32,
+    pub total_sales: f64,
+    pub total_cost: f64,
+    pub net_profit: f64,
+    pub avg_ticket: f64,
+    pub cash_sales: f64,
+    pub yape_sales: f64,
+    pub card_sales: f64,
+    pub credit_generated: f64,
+    pub restock_cost: f64,
+    pub top_products: Vec<ProductSalesStat>,
+    pub category_sales: Vec<CategorySalesStat>,
+    pub slow_products: Vec<(String, i32)>, // (name, stock_units) sin ventas en el periodo
+}

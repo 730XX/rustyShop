@@ -1,6 +1,6 @@
 use super::InventoryView;
 use crate::domain::money::{format_soles, parse_money};
-use crate::domain::product::{PRODUCT_CATEGORIES, default_image_for_product};
+use crate::domain::product::default_image_for_product;
 use crate::ui::tokens::{DANGER_COLOR, Palette, SUCCESS_COLOR, tint_bg};
 use crate::ui::{AppIcon, FormField, SectionHeader};
 use gpui_kit::assets::IconName;
@@ -31,7 +31,8 @@ pub fn render_editor(view: &InventoryView, cx: &mut Context<InventoryView>) -> i
     let margin = (unit_val - cost_val).max(0.0);
 
     let mut cat_pills = h_flex().w_full().gap_1p5().flex_wrap();
-    for (i, &cat) in PRODUCT_CATEGORIES.iter().enumerate() {
+    for (i, cat_rec) in view.categories.iter().enumerate() {
+        let cat = cat_rec.name.as_str();
         let active = view.form.category == cat;
         let cat_s = cat.to_string();
         cat_pills = cat_pills.child(
@@ -51,7 +52,7 @@ pub fn render_editor(view: &InventoryView, cx: &mut Context<InventoryView>) -> i
                     this.form.category = cat_s.clone();
                     cx.notify();
                 }))
-                .child(cat),
+                .child(cat_rec.name.clone()),
         );
     }
 

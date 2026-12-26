@@ -1,12 +1,13 @@
 use super::CashView;
 use crate::domain::money::format_soles;
 use crate::ui::tokens::{DANGER_COLOR, FONT_HEADING, Palette, SUCCESS_COLOR};
-use crate::ui::{AppIcon, Badge};
+use crate::ui::{AppIcon, Badge, TourHighlight, TourTarget};
 use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::time::Duration;
 
 fn detect_shift_label(timestamp: Option<&str>) -> &'static str {
     let hour = timestamp
@@ -110,9 +111,11 @@ pub fn render_closed_cash_screen(view: &CashView, cx: &mut Context<CashView>) ->
                         ),
                 ),
         )
-        .child(
+        .child({
+            let tour_glow = TourHighlight::is(cx, TourTarget::OpenCashButton);
             h_flex()
                 .id("cash-btn-open-modal")
+                .relative()
                 .cursor_pointer()
                 .h(px(48.0))
                 .px_6()
@@ -135,8 +138,25 @@ pub fn render_closed_cash_screen(view: &CashView, cx: &mut Context<CashView>) ->
                         .font_bold()
                         .text_color(rgb(0xffffff))
                         .child("Aperturar tu Caja"),
-                ),
-        );
+                )
+                .children(tour_glow.then(|| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_2xl()
+                        .border_2()
+                        .border_color(rgb(0xffffff))
+                        .bg(hsla(0.0, 0.0, 1.0, 0.28))
+                        .with_animation(
+                            "tour-glow-open-cash",
+                            Animation::new(Duration::from_millis(950)).repeat(),
+                            |el, d| {
+                                let wave = (d * std::f32::consts::PI).sin();
+                                el.opacity(0.15 + 0.85 * wave)
+                            },
+                        )
+                }))
+        });
 
     let last_close_card = if let Some(last) = view.closed_sessions.first() {
         let closed_at = last.closed_at.as_deref().unwrap_or("—").to_string();

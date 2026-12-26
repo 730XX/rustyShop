@@ -3,11 +3,12 @@ use crate::domain::money::format_soles;
 use crate::infra::ticket::print_ticket_windows;
 use crate::ui::motion::{DURATION_FAST, lerp};
 use crate::ui::tokens::{DANGER_COLOR, Palette, SUCCESS_COLOR, ThemeMotion, tint_bg};
-use crate::ui::AppIcon;
+use crate::ui::{AppIcon, TourHighlight, TourTarget};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::time::Duration;
 
 /// Panel izquierdo "Venta Rápida": buscador/escáner, tabla de pedido limpia,
 /// subtotal con micro-feedback y botones inferiores con esquinas redondeadas exactas.
@@ -575,9 +576,11 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                                 .child("Cancelar"),
                         ),
                 )
-                .child(
+                .child({
+                    let tour_glow = !in_checkout && TourHighlight::is(cx, TourTarget::CobrarButton);
                     h_flex()
                         .id("order-proceed-btn")
+                        .relative()
                         .flex_1()
                         .h_full()
                         .cursor_pointer()
@@ -616,8 +619,25 @@ pub fn render_order_panel(view: &PosView, cx: &mut Context<PosView>) -> impl Int
                                 .font_bold()
                                 .text_color(rgb(0xffffff))
                                 .child(if in_checkout { "Finalizar" } else { "Cobrar" }),
-                        ),
-                ),
+                        )
+                        .children(tour_glow.then(|| {
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded_br_xl()
+                                .border_2()
+                                .border_color(rgb(0xffffff))
+                                .bg(hsla(0.0, 0.0, 1.0, 0.28))
+                                .with_animation(
+                                    "tour-glow-cobrar",
+                                    Animation::new(Duration::from_millis(950)).repeat(),
+                                    |el, d| {
+                                        let wave = (d * std::f32::consts::PI).sin();
+                                        el.opacity(0.15 + 0.85 * wave)
+                                    },
+                                )
+                        }))
+                }),
         );
 
     // Pop-up desplegable anclado directamente debajo del buscador de clientes

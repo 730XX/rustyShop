@@ -52,6 +52,10 @@ impl CustomerModal {
         self.open
     }
 
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.close_animated(cx);
+    }
+
     pub fn show_with_prefill(
         &mut self,
         prefill_name: &str,

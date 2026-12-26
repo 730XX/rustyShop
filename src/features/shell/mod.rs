@@ -1,7 +1,8 @@
 use crate::features::cash::CashView;
 use crate::features::customers::CustomersView;
 use crate::features::inventory::InventoryView;
-use crate::features::pos::PosView;
+use crate::features::pos::{CatalogTab, PosRightMode, PosView};
+use crate::features::reports::ReportsView;
 use crate::features::settings::SettingsView;
 use crate::infra::config::UiConfig;
 use crate::state::store::{AppStore, ConfirmRequest, StoreEvent, ToastMessage};
@@ -10,10 +11,11 @@ use crate::ui::tokens::{
     FONT_BODY, FONT_HEADING, Palette, ThemeMotion, WARNING_COLOR, apply_theme_tokens,
 };
 use crate::ui::{
-    AlertData, AlertDialog, AppIcon, CashOpenAnimationOverlay, CashOpenOverlayStateChanged,
-    ConfirmDialog, CustomerModal, CustomerModalStateChanged, OpenCashModalStateChanged,
+    ActionLottieOverlay, ActionLottieStateChanged, AlertData, AlertDialog, AppIcon,
+    CashOpenAnimationOverlay, CashOpenOverlayStateChanged, ConfirmDialog, CustomerModal,
+    CustomerModalStateChanged, OnboardingTourOverlay, OpenCashModalStateChanged,
     OpenCashPinpadModal, PresentationsModal, PresentationsModalStateChanged, RadialRevealFinished,
-    RadialRevealOverlay, ToastBanner,
+    RadialRevealOverlay, ToastBanner, TourEvent,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -67,6 +69,7 @@ pub enum ActiveTab {
     Inventory,
     Cash,
     Customers,
+    Reports,
     Settings,
 }
 
@@ -77,7 +80,8 @@ impl ActiveTab {
             ActiveTab::Inventory => 1,
             ActiveTab::Cash => 2,
             ActiveTab::Customers => 3,
-            ActiveTab::Settings => 4,
+            ActiveTab::Reports => 4,
+            ActiveTab::Settings => 5,
         }
     }
 
@@ -86,7 +90,7 @@ impl ActiveTab {
     }
 
     fn offset_y(self) -> f32 {
-        self.index().min(3) as f32 * (RAIL_ITEM_H + RAIL_ITEM_GAP)
+        self.index().min(4) as f32 * (RAIL_ITEM_H + RAIL_ITEM_GAP)
     }
 }
 
@@ -98,12 +102,17 @@ pub struct AppShell {
     inventory_view: Entity<InventoryView>,
     cash_view: Entity<CashView>,
     customers_view: Entity<CustomersView>,
+    reports_view: Entity<ReportsView>,
     settings_view: Entity<SettingsView>,
+    focus_handle: FocusHandle,
     prev_tab: ActiveTab,
     active_tab: ActiveTab,
     tab_seq: usize,
     radial_overlay: Entity<RadialRevealOverlay>,
     cash_open_anim: Entity<CashOpenAnimationOverlay>,
+    action_lottie: Entity<ActionLottieOverlay>,
+    tour_overlay: Entity<OnboardingTourOverlay>,
+    tour_pending_cash_advance: bool,
     open_cash_modal: Entity<OpenCashPinpadModal>,
     presentations_modal: Entity<PresentationsModal>,
     customer_modal: Entity<CustomerModal>,
@@ -123,7 +132,9 @@ impl AppShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = cx.new(|_| AppStore::new());
         let cash_open_anim = cx.new(|_| CashOpenAnimationOverlay::new());
-        let open_cash_modal = cx.new(|_| OpenCashPinpadModal::new());
+        let action_lottie = cx.new(|cx| ActionLottieOverlay::new(cx));
+        let tour_overlay = cx.new(|_| OnboardingTourOverlay::new());
+        let open_cash_modal = cx.new(|cx| OpenCashPinpadModal::new(cx));
         let presentations_modal = cx.new(|_| PresentationsModal::new());
         let customer_modal = cx.new(|cx| CustomerModal::new(store.clone(), window, cx));
         let pos_view = cx.new(|cx| {
@@ -155,15 +166,139 @@ impl AppShell {
                 cx,
             )
         });
+        let reports_view = cx.new(|cx| ReportsView::new(store.clone(), cx));
         let settings_view = cx.new(|cx| SettingsView::new(store.clone(), window, cx));
         let radial_overlay = cx.new(|_| RadialRevealOverlay::new());
 
         let sub_cash_anim = cx.subscribe(
             &cash_open_anim,
-            |_this, _, _: &CashOpenOverlayStateChanged, cx| {
+            |this, anim, _: &CashOpenOverlayStateChanged, cx| {
+                // Cuando el usuario cierra la modal "¡CAJA APERTURADA CON ÉXITO!", recién avanzamos el Tour
+                if !anim.read(cx).is_active() && this.tour_pending_cash_advance {
+                    this.tour_pending_cash_advance = false;
+                    if this.tour_overlay.read(cx).is_active()
+                        && this.tour_overlay.read(cx).current_step() == 1
+                    {
+                        this.tour_overlay
+                            .update(cx, |t, cx| t.advance_from_action(cx));
+                    }
+                }
                 cx.notify();
             },
         );
+        let sub_action_lottie = cx.subscribe(
+            &action_lottie,
+            |_this, _, _: &ActionLottieStateChanged, cx| {
+                cx.notify();
+            },
+        );
+        let sub_tour = cx.subscribe(&tour_overlay, |this, tour, ev: &TourEvent, cx| match *ev {
+            TourEvent::StepChanged(step) => {
+                let target = match step {
+                    0 => ActiveTab::Pos,
+                    1 => ActiveTab::Cash,
+                    2 | 3 | 4 | 5 => ActiveTab::Pos,
+                    6 => ActiveTab::Inventory,
+                    _ => ActiveTab::Reports,
+                };
+                this.switch_tab(target, cx);
+
+                // Preparar estado vivo para cada paso interactivo
+                if step == 1 {
+                    let is_open = this
+                        .store
+                        .read(cx)
+                        .db()
+                        .get_open_cash_session()
+                        .ok()
+                        .flatten()
+                        .is_some();
+                    if is_open {
+                        tour.update(cx, |t, cx| {
+                            t.set_step_done_hint(Some("¡Caja abierta! Puedes continuar".into()), cx)
+                        });
+                    }
+                } else if step == 2 {
+                    this.pos_view.update(cx, |pos, cx| {
+                        pos.switch_right_mode(PosRightMode::Catalog, -18.0, cx);
+                        pos.switch_catalog_tab(CatalogTab::Categories, cx);
+                        pos.selected_category = None;
+                        pos.reload_products(cx);
+                        cx.notify();
+                    });
+                } else if step == 3 {
+                    let needs_cat = this.pos_view.read(cx).selected_category.is_none();
+                    if needs_cat {
+                        this.pos_view.update(cx, |pos, cx| {
+                            if let Some(first) = pos.categories.first().cloned() {
+                                pos.selected_category = Some(first);
+                                pos.reload_products(cx);
+                                cx.notify();
+                            }
+                        });
+                    }
+                } else if step == 4 {
+                    // Asegurar al menos 1 producto en el carrito para poder probar el botón Cobrar
+                    let cart_empty = this.pos_view.read(cx).cart.is_empty();
+                    if cart_empty {
+                        this.pos_view.update(cx, |pos, cx| {
+                            if let Some(prod) = pos.all_products.first().cloned() {
+                                pos.add_to_cart(
+                                    prod,
+                                    crate::domain::sale::SaleUnitMode::Unit,
+                                    cx,
+                                );
+                            }
+                        });
+                    }
+                    this.pos_view.update(cx, |pos, cx| {
+                        pos.switch_right_mode(PosRightMode::Catalog, -18.0, cx);
+                    });
+                } else if step == 5 {
+                    // Asegurar que estamos en la pantalla de Checkout para mostrar medios de pago y fiado
+                    this.pos_view.update(cx, |pos, cx| {
+                        if pos.cart.is_empty()
+                            && let Some(prod) = pos.all_products.first().cloned()
+                        {
+                            pos.add_to_cart(prod, crate::domain::sale::SaleUnitMode::Unit, cx);
+                        }
+                        pos.switch_right_mode(PosRightMode::Checkout, 18.0, cx);
+                    });
+                }
+                cx.notify();
+            }
+            TourEvent::Finished => {
+                // Limpiar carrito de prueba al terminar el tour y volver al catálogo limpio
+                this.pos_view.update(cx, |pos, cx| {
+                    pos.cart.clear();
+                    pos.pending_payments.clear();
+                    pos.selected_category = None;
+                    pos.switch_right_mode(PosRightMode::Catalog, -18.0, cx);
+                    pos.reload_products(cx);
+                    cx.notify();
+                });
+                this.switch_tab(ActiveTab::Pos, cx);
+                cx.notify();
+            }
+        });
+
+        // Observa interacciones reales en POS para avanzar automáticamente en pasos 2, 3 y 4 del Tour
+        let obs_pos_tour = cx.observe(&pos_view, |this, pos, cx| {
+            if !this.tour_overlay.read(cx).is_active() {
+                return;
+            }
+            let step = this.tour_overlay.read(cx).current_step();
+            if step == 2 && pos.read(cx).selected_category.is_some() {
+                this.tour_overlay
+                    .update(cx, |t, cx| t.advance_from_action(cx));
+            } else if step == 3 && !pos.read(cx).cart.is_empty() {
+                this.tour_overlay
+                    .update(cx, |t, cx| t.advance_from_action(cx));
+            } else if step == 4 && pos.read(cx).right_mode == PosRightMode::Checkout {
+                this.tour_overlay
+                    .update(cx, |t, cx| t.advance_from_action(cx));
+            }
+        });
         let sub_open_modal = cx.subscribe(
             &open_cash_modal,
             |_this, _, _: &OpenCashModalStateChanged, cx| {
@@ -192,7 +327,31 @@ impl AppShell {
         );
 
         let sub_store = cx.subscribe(&store, |this, _, event: &StoreEvent, cx| match event {
-            StoreEvent::DataChanged => cx.notify(),
+            StoreEvent::DataChanged => {
+                // Si el usuario acaba de aperturar su caja en el paso 1 del Tour:
+                // esperar a que cierre la modal de animación "¡CAJA APERTURADA CON ÉXITO!" antes de avanzar!
+                if this.tour_overlay.read(cx).is_active()
+                    && this.tour_overlay.read(cx).current_step() == 1
+                {
+                    let is_open = this
+                        .store
+                        .read(cx)
+                        .db()
+                        .get_open_cash_session()
+                        .ok()
+                        .flatten()
+                        .is_some();
+                    if is_open {
+                        if this.cash_open_anim.read(cx).is_active() {
+                            this.tour_pending_cash_advance = true;
+                        } else {
+                            this.tour_overlay
+                                .update(cx, |t, cx| t.advance_from_action(cx));
+                        }
+                    }
+                }
+                cx.notify();
+            }
             StoreEvent::Alert(data) => {
                 this.alert_seq += 1;
                 this.alert = Some((this.alert_seq, data.clone(), false));
@@ -201,6 +360,11 @@ impl AppShell {
             StoreEvent::Confirm(req) => {
                 this.confirm_seq += 1;
                 this.confirm = Some((this.confirm_seq, req.clone(), false));
+                cx.notify();
+            }
+            StoreEvent::ActionLottie(payload) => {
+                this.action_lottie
+                    .update(cx, |ov, cx| ov.trigger(payload.clone(), cx));
                 cx.notify();
             }
             StoreEvent::Toast(msg) => {
@@ -239,18 +403,28 @@ impl AppShell {
         })
         .detach();
 
+        // Si es primera instalación (tour no completado), lanzar el Tour Guiado automáticamente
+        if !UiConfig::get(cx).tour_completed {
+            tour_overlay.update(cx, |t, cx| t.start(cx));
+        }
+
         Self {
             store,
             pos_view,
             inventory_view,
             cash_view,
             customers_view,
+            reports_view,
             settings_view,
+            focus_handle: cx.focus_handle(),
             prev_tab: ActiveTab::Pos,
             active_tab: ActiveTab::Pos,
             tab_seq: 1,
             radial_overlay,
             cash_open_anim,
+            action_lottie,
+            tour_overlay,
+            tour_pending_cash_advance: false,
             open_cash_modal,
             presentations_modal,
             customer_modal,
@@ -267,10 +441,94 @@ impl AppShell {
                 sub_store,
                 sub_reveal,
                 sub_cash_anim,
+                sub_action_lottie,
+                sub_tour,
+                obs_pos_tour,
                 sub_open_modal,
                 sub_pres_modal,
                 sub_cust_modal,
             ],
+        }
+    }
+
+    fn switch_tab(&mut self, tab: ActiveTab, cx: &mut Context<Self>) {
+        if self.active_tab != tab {
+            self.prev_tab = self.active_tab;
+            self.active_tab = tab;
+            self.tab_seq += 1;
+            cx.notify();
+        }
+    }
+
+    fn handle_global_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        // Si el Pinpad está abierto (incluso durante el Tour!), darle prioridad total
+        if self.open_cash_modal.read(cx).is_active() {
+            let handled = self
+                .open_cash_modal
+                .update(cx, |m, cx| m.handle_key_down(ev, cx));
+            if handled {
+                cx.stop_propagation();
+            }
+            return;
+        }
+
+        // Si el Tour Guiado está activo, controlar con flechas, Enter y Escape
+        if self.tour_overlay.read(cx).is_active() {
+            let key = ev.keystroke.key.to_lowercase();
+            match key.as_str() {
+                "right" | "arrowright" | "enter" | "return" => {
+                    self.tour_overlay.update(cx, |t, cx| t.next_if_allowed(cx));
+                }
+                "left" | "arrowleft" => {
+                    self.tour_overlay.update(cx, |t, cx| t.prev(cx));
+                }
+                "escape" => {
+                    self.tour_overlay.update(cx, |t, cx| t.finish(cx));
+                }
+                _ => {}
+            }
+            cx.stop_propagation();
+            return;
+        }
+
+        let key = ev.keystroke.key.to_lowercase();
+        match key.as_str() {
+            "escape" => {
+                if self.action_lottie.read(cx).is_active() {
+                    self.action_lottie.update(cx, |o, cx| o.dismiss(cx));
+                } else if self.alert.is_some() {
+                    self.close_alert_animated(cx);
+                } else if self.confirm.is_some() {
+                    self.close_confirm_animated(false, cx);
+                } else if self.presentations_modal.read(cx).is_active() {
+                    self.presentations_modal.update(cx, |m, cx| m.dismiss(cx));
+                } else if self.customer_modal.read(cx).is_active() {
+                    self.customer_modal.update(cx, |m, cx| m.dismiss(cx));
+                } else if self.active_tab == ActiveTab::Pos
+                    && self.pos_view.read(cx).right_mode == PosRightMode::Checkout
+                {
+                    self.pos_view.update(cx, |pos, cx| {
+                        pos.switch_right_mode(PosRightMode::Catalog, -18.0, cx);
+                    });
+                }
+            }
+            "f1" => self.switch_tab(ActiveTab::Pos, cx),
+            "f2" => {
+                if self.active_tab == ActiveTab::Pos && !self.pos_view.read(cx).cart.is_empty() {
+                    self.pos_view.update(cx, |pos, cx| {
+                        if pos.right_mode == PosRightMode::Catalog {
+                            pos.switch_right_mode(PosRightMode::Checkout, 18.0, cx);
+                        }
+                    });
+                } else {
+                    self.switch_tab(ActiveTab::Pos, cx);
+                }
+            }
+            "f3" => self.switch_tab(ActiveTab::Inventory, cx),
+            "f4" => self.switch_tab(ActiveTab::Cash, cx),
+            "f5" => self.switch_tab(ActiveTab::Customers, cx),
+            "f6" => self.switch_tab(ActiveTab::Reports, cx),
+            _ => {}
         }
     }
 
@@ -458,6 +716,39 @@ impl AppShell {
                                     .font_bold()
                                     .text_color(p_right.text)
                                     .child(ram_text),
+                            ),
+                    )
+                    // Botón de Tour Guiado (?)
+                    .child(
+                        h_flex()
+                            .id("header-tour-btn")
+                            .cursor_pointer()
+                            .px_2p5()
+                            .h(px(32.0))
+                            .rounded_lg()
+                            .bg(p_right.surface_inset)
+                            .border_1()
+                            .border_color(p_right.border)
+                            .hover(move |s| {
+                                s.bg(p_right.primary_soft)
+                                    .border_color(p_right.primary)
+                            })
+                            .items_center()
+                            .gap_1()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.tour_overlay.update(cx, |t, cx| t.start(cx));
+                            }))
+                            .child(
+                                AppIcon::new(IconName::Sparkles)
+                                    .size(px(13.0))
+                                    .color(p_right.primary),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(p_right.text_muted)
+                                    .child("Tour"),
                             ),
                     )
                     // Botón de Modo Claro / Oscuro
@@ -704,6 +995,15 @@ impl AppShell {
                         None,
                         p,
                         cx,
+                    ))
+                    .child(self.rail_item(
+                        "rail-reports",
+                        IconName::TrendingUp,
+                        "Reportes",
+                        ActiveTab::Reports,
+                        None,
+                        p,
+                        cx,
                     )),
             );
 
@@ -786,6 +1086,7 @@ impl Render for AppShell {
             ActiveTab::Inventory => self.inventory_view.clone().into_any_element(),
             ActiveTab::Cash => self.cash_view.clone().into_any_element(),
             ActiveTab::Customers => self.customers_view.clone().into_any_element(),
+            ActiveTab::Reports => self.reports_view.clone().into_any_element(),
             ActiveTab::Settings => self.settings_view.clone().into_any_element(),
         };
 
@@ -839,10 +1140,14 @@ impl Render for AppShell {
 
         div()
             .relative()
+            .track_focus(&self.focus_handle)
             .size_full()
             .font_family(FONT_BODY)
             .bg(p.canvas)
             .text_color(p.text)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                this.handle_global_key(ev, cx);
+            }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                 if this.resizing_sidebar {
                     let next = f32::from(ev.position.x).clamp(72.0, 220.0);
@@ -896,6 +1201,10 @@ impl Render for AppShell {
                     ),
             )
             .children(floating_toast)
+            // Tour Guiado va DEBAJO de los modales (Pinpad, Presentaciones, etc.) para poder abrir caja o elegir presentaciones en vivo
+            .when(self.tour_overlay.read(cx).is_active(), |el| {
+                el.child(self.tour_overlay.clone())
+            })
             .children(alert_modal)
             .children(confirm_modal)
             .when(self.open_cash_modal.read(cx).is_active(), |el| {
@@ -932,6 +1241,15 @@ impl Render for AppShell {
                         .inset_0()
                         .occlude()
                         .child(self.cash_open_anim.clone()),
+                )
+            })
+            .when(self.action_lottie.read(cx).is_active(), |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .child(self.action_lottie.clone()),
                 )
             })
             .when(self.radial_overlay.read(cx).is_active(), |el| {

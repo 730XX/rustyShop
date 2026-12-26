@@ -5,8 +5,8 @@ use crate::domain::sale::SaleRecord;
 use crate::state::store::{AppStore, StoreEvent};
 use crate::ui::tokens::{DANGER_COLOR, FONT_HEADING, Palette, SUCCESS_COLOR, WARNING_COLOR, tint_bg};
 use crate::ui::{
-    AlertData, AppIcon, Badge, ConfirmData, CustomerModal, EmptyState, OpenCashPinpadModal,
-    SearchBar,
+    ActionLottieKind, ActionLottiePayload, AlertData, AppIcon, Badge, ConfirmData, CustomerModal,
+    EmptyState, OpenCashPinpadModal, SearchBar,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -174,24 +174,26 @@ impl CustomersView {
                     match res {
                         Ok(rem) => store.update(cx, |s, cx| {
                             s.notify_data_changed(cx);
-                            if rem <= 0.005 {
-                                s.toast_ok(
-                                    format!(
-                                        "Deuda cancelada ({}) para {cname}. Ingresó a caja.",
-                                        format_soles(applied)
-                                    ),
-                                    cx,
-                                );
+                            let sub = if rem <= 0.005 {
+                                format!("Deuda cancelada ({}) para {cname}. Ingresó a caja.", format_soles(applied))
                             } else {
-                                s.toast_ok(
-                                    format!(
-                                        "Abono de {} registrado para {cname}. Saldo restante: {}",
-                                        format_soles(applied),
-                                        format_soles(rem)
-                                    ),
-                                    cx,
-                                );
-                            }
+                                format!("Abono de {} para {cname}. Saldo restante: {}", format_soles(applied), format_soles(rem))
+                            };
+                            s.play_action_lottie(
+                                ActionLottiePayload {
+                                    kind: ActionLottieKind::CreditPaid,
+                                    title: if rem <= 0.005 {
+                                        "¡Fiado cancelado!".to_string()
+                                    } else {
+                                        "¡Abono registrado!".to_string()
+                                    },
+                                    subtitle: sub.clone(),
+                                    badge: format_soles(applied),
+                                    auto_dismiss_ms: Some(1700),
+                                },
+                                cx,
+                            );
+                            s.toast_ok(sub, cx);
                         }),
                         Err(e) => store.update(cx, |s, cx| {
                             s.toast_err(format!("Error registrando abono: {e}"), cx);
@@ -244,6 +246,19 @@ impl CustomersView {
                     match res {
                         Ok(_) => store.update(cx, |s, cx| {
                             s.notify_data_changed(cx);
+                            s.play_action_lottie(
+                                ActionLottiePayload {
+                                    kind: ActionLottieKind::CreditPaid,
+                                    title: "¡Fiado cobrado!".to_string(),
+                                    subtitle: format!(
+                                        "{} de {cname} ingresaron a tu caja abierta.",
+                                        format_soles(rem)
+                                    ),
+                                    badge: format_soles(rem),
+                                    auto_dismiss_ms: Some(1700),
+                                },
+                                cx,
+                            );
                             s.toast_ok(
                                 format!("Cobrado {} de {cname}.", format_soles(rem)),
                                 cx,
@@ -385,7 +400,7 @@ impl Render for CustomersView {
                                     .child(
                                         div()
                                             .font_family(FONT_HEADING)
-                                            .text_lg()
+                                            .text_xl()
                                             .font_bold()
                                             .text_color(p.text)
                                             .child("Clientes y Fiados"),

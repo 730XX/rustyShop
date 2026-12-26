@@ -37,6 +37,10 @@ impl PresentationsModal {
         self.product.is_some()
     }
 
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.close_animated(cx);
+    }
+
     pub fn show(
         &mut self,
         product: Product,

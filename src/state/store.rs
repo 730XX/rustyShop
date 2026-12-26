@@ -1,6 +1,6 @@
 use crate::infra::config::BusinessRules;
 use crate::infra::db::Database;
-use crate::ui::{AlertData, ConfirmData};
+use crate::ui::{ActionLottiePayload, AlertData, ConfirmData};
 use gpui_kit::*;
 use std::cell::{Ref, RefCell};
 use std::rc::Rc;
@@ -25,6 +25,7 @@ pub enum StoreEvent {
     Toast(ToastMessage),
     Alert(AlertData),
     Confirm(ConfirmRequest),
+    ActionLottie(ActionLottiePayload),
 }
 
 /// Contenedor reactivo compartido (Entity) que centraliza acceso a BD y
@@ -147,6 +148,11 @@ impl AppStore {
     #[allow(dead_code)]
     pub fn alert(&mut self, data: AlertData, cx: &mut Context<Self>) {
         cx.emit(StoreEvent::Alert(data));
+    }
+
+    /// Dispara una animación Lottie vectorial de feedback (Reposición, Ingreso/Egreso, Fiado, Cierre, Anulación).
+    pub fn play_action_lottie(&mut self, payload: ActionLottiePayload, cx: &mut Context<Self>) {
+        cx.emit(StoreEvent::ActionLottie(payload));
     }
 
     /// Abre un modal de confirmación global (pantalla completa con bloqueo del fondo).

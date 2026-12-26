@@ -129,9 +129,36 @@ impl Database {
                 ],
             )?;
 
+            let stock_before: i32 = tx
+                .query_row(
+                    "SELECT stock_units FROM products WHERE id = ?1",
+                    params![item.product.id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let stock_after = (stock_before - units_deducted).max(0);
+
             tx.execute(
-                "UPDATE products SET stock_units = MAX(0, stock_units - ?1) WHERE id = ?2",
-                params![units_deducted, item.product.id],
+                "UPDATE products SET stock_units = ?1 WHERE id = ?2",
+                params![stock_after, item.product.id],
+            )?;
+
+            tx.execute(
+                "INSERT INTO stock_movements (
+                    product_id, product_name, kind, qty_delta, stock_before, stock_after,
+                    unit_cost, total_cost, supplier, note, created_at
+                 ) VALUES (?1, ?2, 'Venta', ?3, ?4, ?5, ?6, ?7, '', ?8, ?9)",
+                params![
+                    item.product.id,
+                    item.product.name,
+                    -units_deducted,
+                    stock_before,
+                    stock_after,
+                    round_money(item.product.cost_price),
+                    cost_subtotal,
+                    format!("Ticket #{:06}", sale_id),
+                    now
+                ],
             )?;
 
             recorded_items.push(SaleItemRecord {
@@ -203,21 +230,48 @@ impl Database {
             return Ok(false);
         }
 
-        // 1. Devolver stock a cada producto vendido
-        let items: Vec<(Option<i64>, i32)> = {
+        // 1. Devolver stock a cada producto vendido y registrar en Kardex
+        let items: Vec<(Option<i64>, String, i32)> = {
             let mut stmt = tx.prepare(
-                "SELECT product_id, units_deducted FROM sale_items WHERE sale_id = ?1",
+                "SELECT product_id, product_name, units_deducted FROM sale_items WHERE sale_id = ?1",
             )?;
-            let rows = stmt.query_map(params![sale_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let rows = stmt.query_map(params![sale_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
             rows.collect::<Result<Vec<_>>>()?
         };
-        for (prod_id, units) in items {
+        for (prod_id, prod_name, units) in items {
+            let mut stock_before = 0;
+            let mut stock_after = units;
             if let Some(pid) = prod_id {
+                stock_before = tx
+                    .query_row(
+                        "SELECT stock_units FROM products WHERE id = ?1",
+                        params![pid],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                stock_after = stock_before + units;
                 tx.execute(
-                    "UPDATE products SET stock_units = stock_units + ?1 WHERE id = ?2",
-                    params![units, pid],
+                    "UPDATE products SET stock_units = ?1 WHERE id = ?2",
+                    params![stock_after, pid],
                 )?;
             }
+            tx.execute(
+                "INSERT INTO stock_movements (
+                    product_id, product_name, kind, qty_delta, stock_before, stock_after,
+                    unit_cost, total_cost, supplier, note, created_at
+                 ) VALUES (?1, ?2, 'Anulación', ?3, ?4, ?5, 0.0, 0.0, '', ?6, ?7)",
+                params![
+                    prod_id,
+                    prod_name,
+                    units,
+                    stock_before,
+                    stock_after,
+                    format!("Anulación Ticket #{:06}", sale_id),
+                    now
+                ],
+            )?;
         }
 
         // 2. Eliminar fiado pendiente sin abonos ligado a esta venta

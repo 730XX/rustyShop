@@ -1,3 +1,4 @@
+pub mod action_lottie_overlay;
 pub mod alert_dialog;
 pub mod badge;
 pub mod card;
@@ -16,7 +17,11 @@ pub mod search_bar;
 pub mod section_header;
 pub mod toast;
 pub mod tokens;
+pub mod tour_overlay;
 
+pub use action_lottie_overlay::{
+    ActionLottieKind, ActionLottieOverlay, ActionLottiePayload, ActionLottieStateChanged,
+};
 pub use alert_dialog::{AlertData, AlertDialog};
 pub use badge::Badge;
 pub use card::KpiCard;
@@ -33,3 +38,4 @@ pub use radial_reveal::{RadialRevealFinished, RadialRevealOverlay};
 pub use search_bar::SearchBar;
 pub use section_header::SectionHeader;
 pub use toast::ToastBanner;
+pub use tour_overlay::{OnboardingTourOverlay, TourEvent, TourHighlight, TourTarget};

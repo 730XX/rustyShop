@@ -12,7 +12,8 @@ use crate::infra::ticket::format_ticket_text;
 use crate::state::store::{AppStore, StoreEvent};
 use crate::ui::tokens::{INFO_COLOR, PURPLE_COLOR, Palette, SUCCESS_COLOR, WARNING_COLOR};
 use crate::ui::{
-    AlertData, CashOpenAnimationOverlay, ConfirmData, KpiCard, OpenCashPinpadModal,
+    ActionLottieKind, ActionLottiePayload, AlertData, CashOpenAnimationOverlay, ConfirmData,
+    KpiCard, OpenCashPinpadModal,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
@@ -243,6 +244,20 @@ impl CashView {
                         });
                         store.update(cx, |s, cx| {
                             s.notify_data_changed(cx);
+                            s.play_action_lottie(
+                                ActionLottiePayload {
+                                    kind: ActionLottieKind::CashClose,
+                                    title: format!("Caja #{:02} cerrada con éxito", session.id),
+                                    subtitle: format!(
+                                        "Contado: {} · Esperado: {} · {diff_msg}",
+                                        format_soles(counted),
+                                        format_soles(expected)
+                                    ),
+                                    badge: "Arqueo Finalizado".to_string(),
+                                    auto_dismiss_ms: None,
+                                },
+                                cx,
+                            );
                             s.toast_ok(
                                 format!(
                                     "Caja #{:02} cerrada — Contado {}",
@@ -344,6 +359,16 @@ impl CashView {
                     .update(cx, |s, cx| s.set_value("", window, cx));
                 self.store.update(cx, |s, cx| {
                     s.notify_data_changed(cx);
+                    s.play_action_lottie(
+                        ActionLottiePayload {
+                            kind: ActionLottieKind::CashMovement,
+                            title: format!("{kind} registrado"),
+                            subtitle: format!("{} · {desc}", format_soles(amount)),
+                            badge: kind.to_string(),
+                            auto_dismiss_ms: Some(1650),
+                        },
+                        cx,
+                    );
                     s.toast_ok(format!("{kind} de {} registrado.", format_soles(amount)), cx);
                 });
             }
@@ -385,6 +410,19 @@ impl CashView {
                     match res {
                         Ok(true) => store.update(cx, |s, cx| {
                             s.notify_data_changed(cx);
+                            s.play_action_lottie(
+                                ActionLottiePayload {
+                                    kind: ActionLottieKind::SaleVoided,
+                                    title: format!("Ticket #{:06} anulado", sale_id),
+                                    subtitle: format!(
+                                        "Stock devuelto y {} revertidos de caja.",
+                                        format_soles(total)
+                                    ),
+                                    badge: "Venta Anulada".to_string(),
+                                    auto_dismiss_ms: Some(1700),
+                                },
+                                cx,
+                            );
                             s.toast_ok(
                                 format!("Ticket #{:06} anulado y stock devuelto.", sale_id),
                                 cx,

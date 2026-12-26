@@ -29,25 +29,87 @@ pub struct OpenCashPinpadModal {
     seq: usize,
     cents: u64,
     mode: PinpadMode,
+    focus_handle: FocusHandle,
+    needs_focus: bool,
     on_confirm: Option<Rc<dyn Fn(f64, &mut App)>>,
 }
 
 impl EventEmitter<OpenCashModalStateChanged> for OpenCashPinpadModal {}
 
 impl OpenCashPinpadModal {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             open: false,
             closing: false,
             seq: 0,
             cents: 0,
             mode: PinpadMode::OpenCash,
+            focus_handle: cx.focus_handle(),
+            needs_focus: false,
             on_confirm: None,
         }
     }
 
     pub fn is_active(&self) -> bool {
         self.open
+    }
+
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.close_animated(cx);
+    }
+
+    pub fn handle_key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if !self.open || self.closing {
+            return false;
+        }
+        let key = ev.keystroke.key.to_lowercase();
+        let ch = ev.keystroke.key_char.as_deref().unwrap_or("");
+
+        // 1. Números del teclado superior (0-9) Y del pad numérico (numpad0-9 / key_char "0"-"9")
+        let digit_opt = if ch.len() == 1 {
+            ch.chars().next().and_then(|c| c.to_digit(10)).map(|d| d as u64)
+        } else {
+            None
+        }
+        .or_else(|| match key.as_str() {
+            "0" | "numpad0" => Some(0),
+            "1" | "numpad1" => Some(1),
+            "2" | "numpad2" => Some(2),
+            "3" | "numpad3" => Some(3),
+            "4" | "numpad4" => Some(4),
+            "5" | "numpad5" => Some(5),
+            "6" | "numpad6" => Some(6),
+            "7" | "numpad7" => Some(7),
+            "8" | "numpad8" => Some(8),
+            "9" | "numpad9" => Some(9),
+            _ => None,
+        });
+
+        if let Some(d) = digit_opt {
+            self.push_digit(d, cx);
+            return true;
+        }
+
+        match key.as_str() {
+            "backspace" => {
+                self.backspace(cx);
+                true
+            }
+            "delete" | "c" => {
+                self.clear(cx);
+                true
+            }
+            "enter" | "return" | "numpadenter" => {
+                let amt = self.cents as f64 / 100.0;
+                self.confirm_with(amt, cx);
+                true
+            }
+            "escape" => {
+                self.close_animated(cx);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn show(
@@ -60,6 +122,7 @@ impl OpenCashPinpadModal {
         self.seq += 1;
         self.cents = 0;
         self.mode = PinpadMode::OpenCash;
+        self.needs_focus = true;
         self.on_confirm = Some(Rc::new(on_confirm));
         cx.emit(OpenCashModalStateChanged);
         cx.notify();
@@ -75,6 +138,7 @@ impl OpenCashPinpadModal {
         self.seq += 1;
         self.cents = 0;
         self.mode = PinpadMode::AmountOnly;
+        self.needs_focus = true;
         self.on_confirm = Some(Rc::new(on_confirm));
         cx.emit(OpenCashModalStateChanged);
         cx.notify();
@@ -146,9 +210,13 @@ impl OpenCashPinpadModal {
 }
 
 impl Render for OpenCashPinpadModal {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
             return div().into_any_element();
+        }
+        if self.needs_focus {
+            self.needs_focus = false;
+            window.focus(&self.focus_handle, cx);
         }
 
         let p = Palette::at_zone(cx, 0.5);
@@ -519,9 +587,15 @@ impl Render for OpenCashPinpadModal {
 
         div()
             .id("open-cash-pinpad-backdrop")
+            .track_focus(&self.focus_handle)
             .absolute()
             .inset_0()
             .occlude()
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                if this.handle_key_down(ev, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())

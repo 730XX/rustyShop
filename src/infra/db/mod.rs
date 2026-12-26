@@ -1,6 +1,9 @@
 mod cash_repo;
+mod categories_repo;
 mod customers_repo;
+mod kardex_repo;
 mod products_repo;
+mod reports_repo;
 mod sales_repo;
 #[cfg(test)]
 mod tests;
@@ -321,7 +324,29 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_credit_payments_session ON credit_payments(cash_session_id);
             CREATE INDEX IF NOT EXISTS idx_customers_dni ON customers(dni);
             CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(first_name, last_name);
-            CREATE INDEX IF NOT EXISTS idx_credit_entries_paid ON credit_entries(paid);",
+            CREATE INDEX IF NOT EXISTS idx_credit_entries_paid ON credit_entries(paid);
+
+            CREATE TABLE IF NOT EXISTS categories (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                name            TEXT NOT NULL UNIQUE,
+                sort_order      INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS stock_movements (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id      INTEGER REFERENCES products(id) ON DELETE SET NULL,
+                product_name    TEXT NOT NULL,
+                kind            TEXT NOT NULL,
+                qty_delta       INTEGER NOT NULL,
+                unit_cost       REAL NOT NULL DEFAULT 0.0,
+                total_cost      REAL NOT NULL DEFAULT 0.0,
+                supplier        TEXT NOT NULL DEFAULT '',
+                note            TEXT NOT NULL DEFAULT '',
+                created_at      TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_stock_movements_created ON stock_movements(created_at);
+            CREATE INDEX IF NOT EXISTS idx_stock_movements_product ON stock_movements(product_id);",
         )?;
 
         // Migraciones seguras para bases de datos existentes (no borran datos previos)
@@ -354,6 +379,8 @@ impl Database {
             "ALTER TABLE sales ADD COLUMN receipt_type TEXT NOT NULL DEFAULT 'Boleta de Venta'",
             "ALTER TABLE sales ADD COLUMN voided_at TEXT",
             "ALTER TABLE credit_entries ADD COLUMN paid_amount REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE stock_movements ADD COLUMN stock_before INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE stock_movements ADD COLUMN stock_after INTEGER NOT NULL DEFAULT 0",
         ];
         for sql in migrations {
             let _ = self.conn.execute(sql, []);
@@ -390,6 +417,27 @@ impl Database {
             );
         }
 
+        // Sembrar categorías base si la tabla está vacía y sincronizar categorías existentes en productos
+        let cat_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM categories", [], |r| r.get(0))
+            .unwrap_or(0);
+        if cat_count == 0 {
+            for (i, &cat) in crate::domain::product::PRODUCT_CATEGORIES.iter().enumerate() {
+                let _ = self.conn.execute(
+                    "INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?1, ?2)",
+                    params![cat, i as i32],
+                );
+            }
+        }
+        let _ = self.conn.execute(
+            "INSERT OR IGNORE INTO categories (name, sort_order)
+             SELECT DISTINCT TRIM(category), 99
+             FROM products
+             WHERE active = 1 AND TRIM(category) != ''",
+            [],
+        );
+
         Ok(())
     }
 
@@ -409,6 +457,27 @@ impl Database {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
         )?;
+        // Sembrar categorías base si la tabla está vacía y sincronizar categorías existentes en productos
+        let cat_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM categories", [], |r| r.get(0))
+            .unwrap_or(0);
+        if cat_count == 0 {
+            for (i, &cat) in crate::domain::product::PRODUCT_CATEGORIES.iter().enumerate() {
+                let _ = self.conn.execute(
+                    "INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?1, ?2)",
+                    params![cat, i as i32],
+                );
+            }
+        }
+        let _ = self.conn.execute(
+            "INSERT OR IGNORE INTO categories (name, sort_order)
+             SELECT DISTINCT TRIM(category), 99
+             FROM products
+             WHERE active = 1 AND TRIM(category) != ''",
+            [],
+        );
+
         Ok(())
     }
 
@@ -457,6 +526,27 @@ impl Database {
             }
         }
         tx.commit()?;
+        // Sembrar categorías base si la tabla está vacía y sincronizar categorías existentes en productos
+        let cat_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM categories", [], |r| r.get(0))
+            .unwrap_or(0);
+        if cat_count == 0 {
+            for (i, &cat) in crate::domain::product::PRODUCT_CATEGORIES.iter().enumerate() {
+                let _ = self.conn.execute(
+                    "INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?1, ?2)",
+                    params![cat, i as i32],
+                );
+            }
+        }
+        let _ = self.conn.execute(
+            "INSERT OR IGNORE INTO categories (name, sort_order)
+             SELECT DISTINCT TRIM(category), 99
+             FROM products
+             WHERE active = 1 AND TRIM(category) != ''",
+            [],
+        );
+
         Ok(())
     }
 }

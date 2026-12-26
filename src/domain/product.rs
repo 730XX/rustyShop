@@ -11,6 +11,29 @@ pub const PRODUCT_CATEGORIES: &[&str] = &[
     "Otros",
 ];
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CategoryRecord {
+    pub id: i64,
+    pub name: String,
+    pub product_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StockMovement {
+    pub id: i64,
+    pub product_id: Option<i64>,
+    pub product_name: String,
+    pub kind: String, // "Reposición" | "Venta" | "Anulación" | "Ajuste"
+    pub qty_delta: i32,
+    pub stock_before: i32,
+    pub stock_after: i32,
+    pub unit_cost: f64,
+    pub total_cost: f64,
+    pub supplier: String,
+    pub note: String,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProductPresentation {
     pub id: i64,

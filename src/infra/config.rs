@@ -40,6 +40,8 @@ pub struct UiConfig {
     pub disp_show_photos: bool,
     #[serde(default)]
     pub disp_compact_tables: bool,
+    #[serde(default)]
+    pub tour_completed: bool,
 }
 
 impl Default for UiConfig {
@@ -55,6 +57,7 @@ impl Default for UiConfig {
             anim_micro_ui: true,
             disp_show_photos: true,
             disp_compact_tables: false,
+            tour_completed: false,
         }
     }
 }

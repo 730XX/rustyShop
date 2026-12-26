@@ -2,17 +2,34 @@ use super::InventoryView;
 use crate::domain::money::format_soles;
 use crate::domain::product::StockStatus;
 use crate::infra::config::UiConfig;
-use crate::ui::tokens::{DANGER_COLOR, Palette, SUCCESS_COLOR, WARNING_COLOR, tint_bg};
-use crate::ui::{AppIcon, Badge, ConfirmData, EmptyState};
+use crate::ui::tokens::{DANGER_COLOR, Palette, SUCCESS_COLOR, WARNING_COLOR};
+use crate::ui::{AppIcon, Badge, EmptyState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+/// Lista Master limpia e interactiva del rediseño de Stock:
+/// - Cero botones saturando cada fila (al hacer clic se abre el Inspector a la derecha).
+/// - Columnas limpias: Producto (foto + nombre + código), Categoría, Precio/Margen y Barra visual de Stock.
 pub fn render_table(view: &InventoryView, cx: &mut Context<InventoryView>) -> impl IntoElement {
-    let p = Palette::at_zone(cx, 0.25);
+    let p = Palette::at_zone(cx, 0.48);
     let cfg = UiConfig::get(cx);
+    let show_photos = cfg.disp_show_photos;
+    let compact = cfg.disp_compact_tables;
     let rules = view.store.read(cx).rules.clone();
+    let row_py = px(if compact { 8.0 } else { 11.0 });
+
+    if view.products.is_empty() {
+        return div()
+            .flex_1()
+            .p_6()
+            .child(
+                EmptyState::new("No hay productos")
+                    .icon(IconName::Package)
+                    .subtitle("Prueba con otro filtro o crea un producto nuevo con el botón superior."),
+            )
+            .into_any_element();
+    }
 
     let header = h_flex()
         .w_full()
@@ -25,37 +42,15 @@ pub fn render_table(view: &InventoryView, cx: &mut Context<InventoryView>) -> im
         .text_xs()
         .font_semibold()
         .text_color(p.text_muted)
-        .child(div().w(relative(0.30)).pr_2().child("PRODUCTO / CÓDIGO"))
-        .child(div().w(relative(0.14)).px_2().text_center().child("CATEGORÍA"))
-        .child(div().w(relative(0.10)).px_2().text_center().child("COSTO"))
-        .child(div().w(relative(0.12)).px_2().text_center().child("P. UNIDAD"))
-        .child(div().w(relative(0.12)).px_2().text_center().child("P. PAQUETE"))
-        .child(div().w(relative(0.13)).px_2().text_center().child("STOCK (UND.)"))
-        .child(div().w(relative(0.09)).pl_2().text_right().child("ACCIONES"));
+        .child(div().w(relative(0.44)).pr_2().child("PRODUCTO / CÓDIGO"))
+        .child(div().w(relative(0.16)).px_2().text_center().child("CATEGORÍA"))
+        .child(div().w(relative(0.18)).px_2().text_right().child("PRECIO"))
+        .child(div().w(relative(0.22)).pl_3().text_right().child("SALUD DE STOCK"));
 
-    if view.products.is_empty() {
-        return v_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(header)
-            .child(
-                div().flex_1().p_4().child(
-                    EmptyState::new("No hay productos")
-                        .icon(IconName::Package)
-                        .subtitle("Crea un producto nuevo o limpia el filtro de búsqueda."),
-                ),
-            )
-            .into_any_element();
-    }
-
-    let mut rows = v_flex().w_full();
+    let mut rows = v_flex().w_full().p_2().gap_1();
     for (idx, prod) in view.products.iter().enumerate() {
         let pid = prod.id;
-        let p_edit = prod.clone();
-        let pack_step = prod.units_per_pack.max(1);
-        let p_name = prod.name.clone();
-        let margin = (prod.unit_price - prod.cost_price).max(0.0);
+        let selected = view.selected_product_id == Some(pid);
 
         let stock_color: Hsla = if !rules.low_stock_alert {
             p.text
@@ -66,34 +61,29 @@ pub fn render_table(view: &InventoryView, cx: &mut Context<InventoryView>) -> im
                 StockStatus::Ok => rgb(SUCCESS_COLOR).into(),
             }
         };
+        let max_ref = (prod.min_stock.max(5) * 4) as f32;
+        let fill_pct = (prod.stock_units.max(0) as f32 / max_ref).clamp(0.04, 1.0);
+        let unit_margin = (prod.unit_price - prod.cost_price).max(0.0);
 
-        let pack_desc = if prod.has_pack() {
-            format!("{} (x{})", format_soles(prod.pack_price), prod.units_per_pack)
-        } else {
-            "—".to_string()
-        };
-
-        let thumb = cfg.disp_show_photos.then(|| {
+        let thumb = show_photos.then(|| {
             if let Some(path) = prod.resolved_image_path() {
                 div()
-                    .size(px(if cfg.disp_compact_tables { 30.0 } else { 40.0 }))
+                    .size(px(36.0))
                     .flex_shrink_0()
                     .rounded_lg()
-                    .overflow_hidden()
                     .bg(rgb(0xffffff))
                     .border_1()
                     .border_color(p.border)
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        img(path)
-                            .size(px(if cfg.disp_compact_tables { 26.0 } else { 36.0 }))
-                            .object_fit(ObjectFit::Contain),
-                    )
+                    .p_0p5()
+                    .child(img(path).size_full().object_fit(ObjectFit::Contain))
+                    .into_any_element()
             } else {
                 div()
-                    .size(px(if cfg.disp_compact_tables { 30.0 } else { 40.0 }))
+                    .size(px(36.0))
                     .flex_shrink_0()
                     .rounded_lg()
                     .bg(p.surface_inset)
@@ -102,81 +92,95 @@ pub fn render_table(view: &InventoryView, cx: &mut Context<InventoryView>) -> im
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(AppIcon::new(IconName::Package).size(px(16.0)).color(p.text_muted))
+                    .child(
+                        AppIcon::new(IconName::Package)
+                            .size(px(16.0))
+                            .color(p.text_muted),
+                    )
+                    .into_any_element()
             }
         });
 
         let row = h_flex()
-            .id(("inv-row", idx))
+            .id(("inv-master-row", idx))
+            .cursor_pointer()
             .w_full()
-            .px_4()
-            .py(px(if cfg.disp_compact_tables { 5.0 } else { 10.0 }))
-            .border_b_1()
-            .border_color(p.border)
-            .hover(move |s| s.bg(p.surface_hover))
+            .px_3()
+            .py(row_py)
+            .rounded_xl()
+            .bg(if selected { p.primary_soft } else { p.surface })
+            .border_1()
+            .border_color(if selected { p.primary } else { p.border })
+            .hover(move |s| {
+                if selected {
+                    s
+                } else {
+                    s.bg(p.surface_hover).border_color(p.border_hover)
+                }
+            })
             .items_center()
-            .text_sm()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_product(pid, cx);
+            }))
+            // 1. Producto + Código
             .child(
                 h_flex()
-                    .w(relative(0.30))
+                    .w(relative(0.44))
                     .min_w_0()
                     .pr_2()
                     .items_center()
-                    .gap_3()
+                    .gap_2p5()
                     .children(thumb)
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
+                            .gap_0p5()
                             .child(
                                 div()
-                                    .font_semibold()
-                                    .text_color(p.text)
+                                    .text_sm()
+                                    .font_bold()
+                                    .text_color(if selected { p.primary } else { p.text })
                                     .child(prod.name.clone()),
                             )
-                            .when(!prod.barcode.is_empty(), |el| {
-                                el.child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1()
+                            .children((!prod.barcode.is_empty() || !prod.presentations.is_empty()).then(
+                                || {
+                                    let mut parts = Vec::new();
+                                    if !prod.barcode.is_empty() {
+                                        parts.push(prod.barcode.clone());
+                                    }
+                                    if !prod.presentations.is_empty() {
+                                        parts.push(format!(
+                                            "+{} pres.",
+                                            prod.presentations.len()
+                                        ));
+                                    }
+                                    div()
                                         .text_xs()
                                         .text_color(p.text_muted)
-                                        .child(
-                                            AppIcon::new(IconName::Barcode)
-                                                .size(px(11.0))
-                                                .color(p.text_muted),
-                                        )
-                                        .child(prod.barcode.clone()),
-                                )
-                            }),
+                                        .child(parts.join(" · "))
+                                },
+                            )),
                     ),
             )
+            // 2. Categoría
             .child(
                 h_flex()
-                    .w(relative(0.14))
+                    .w(relative(0.16))
                     .px_2()
-                    .items_center()
                     .justify_center()
                     .child(Badge::new(prod.category.clone()).info()),
             )
-            .child(
-                div()
-                    .w(relative(0.10))
-                    .px_2()
-                    .text_center()
-                    .text_xs()
-                    .font_medium()
-                    .text_color(p.text_muted)
-                    .child(format_soles(prod.cost_price)),
-            )
+            // 3. Precio + Margen
             .child(
                 v_flex()
-                    .w(relative(0.12))
+                    .w(relative(0.18))
                     .px_2()
-                    .items_center()
+                    .items_end()
                     .child(
                         div()
-                            .font_semibold()
+                            .text_sm()
+                            .font_bold()
                             .text_color(p.text)
                             .child(format_soles(prod.unit_price)),
                     )
@@ -184,154 +188,47 @@ pub fn render_table(view: &InventoryView, cx: &mut Context<InventoryView>) -> im
                         div()
                             .text_xs()
                             .text_color(rgb(SUCCESS_COLOR))
-                            .child(format!("+{}", format_soles(margin)))
+                            .child(format!("+{}", format_soles(unit_margin)))
                     })),
             )
+            // 4. Barra visual de salud de stock + número
             .child(
-                div()
-                    .w(relative(0.12))
-                    .px_2()
-                    .text_center()
-                    .text_xs()
-                    .text_color(p.text_muted)
-                    .child(pack_desc),
-            )
-            .child(
-                h_flex()
-                    .w(relative(0.13))
-                    .px_2()
-                    .items_center()
-                    .justify_center()
-                    .gap_1p5()
+                v_flex()
+                    .w(relative(0.22))
+                    .pl_3()
+                    .gap_1()
                     .child(
-                        div()
-                            .id(("stk-dec", idx))
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(p.surface_inset)
-                            .border_1()
-                            .border_color(p.border)
-                            .hover(move |s| s.bg(p.primary_soft).border_color(p.primary_border))
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(p.text)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let _ = this.store.read(cx).db().adjust_stock(pid, -1);
-                                this.store.update(cx, |s, cx| s.notify_data_changed(cx));
-                            }))
-                            .child("-1"),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(34.0))
-                            .text_center()
-                            .font_bold()
-                            .text_color(stock_color)
-                            .child(prod.stock_units.to_string()),
-                    )
-                    .child(
-                        div()
-                            .id(("stk-inc", idx))
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(p.primary_soft)
-                            .border_1()
-                            .border_color(p.primary_border)
-                            .hover(move |s| s.border_color(p.primary))
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(p.primary)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let _ = this.store.read(cx).db().adjust_stock(pid, pack_step);
-                                this.store.update(cx, |s, cx| s.notify_data_changed(cx));
-                            }))
-                            .child(if pack_step > 1 {
-                                format!("+{pack_step}")
-                            } else {
-                                "+1".to_string()
-                            }),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .w(relative(0.09))
-                    .pl_2()
-                    .justify_end()
-                    .gap_1p5()
-                    .child(
-                        div()
-                            .id(("inv-edit", idx))
-                            .cursor_pointer()
-                            .size(px(30.0))
-                            .rounded_lg()
-                            .bg(p.primary_soft)
-                            .border_1()
-                            .border_color(p.primary_border)
-                            .hover(move |s| s.border_color(p.primary))
-                            .flex()
+                        h_flex()
+                            .w_full()
                             .items_center()
-                            .justify_center()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.start_edit(&p_edit, window, cx);
-                            }))
-                            .child(AppIcon::new(IconName::Pencil).size(px(14.0)).color(p.primary)),
-                    )
-                    .child(
-                        div()
-                            .id(("inv-del", idx))
-                            .cursor_pointer()
-                            .size(px(30.0))
-                            .rounded_lg()
-                            .bg(tint_bg(rgb(DANGER_COLOR), 0.10))
-                            .border_1()
-                            .border_color(tint_bg(rgb(DANGER_COLOR), 0.28))
-                            .hover(|s| s.bg(tint_bg(rgb(DANGER_COLOR), 0.22)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let store = this.store.clone();
-                                let name = p_name.clone();
-                                let editing_match = this.editing_id == Some(pid);
-                                let inv_entity = cx.entity().clone();
-                                this.store.update(cx, |s, cx| {
-                                    s.confirm(
-                                        ConfirmData::danger(
-                                            "¿Eliminar producto?",
-                                            format!(
-                                                "¿Seguro que deseas eliminar '{name}' del inventario? Esta acción no se puede deshacer."
-                                            ),
-                                            "Sí, eliminar",
-                                        ),
-                                        move |cx| {
-                                            if store.read(cx).db().delete_product(pid).is_ok() {
-                                                if editing_match {
-                                                    inv_entity.update(cx, |v, cx| {
-                                                        v.editing_id = None;
-                                                        cx.notify();
-                                                    });
-                                                }
-                                                store.update(cx, |s, cx| {
-                                                    s.notify_data_changed(cx);
-                                                    s.toast_ok(
-                                                        format!("Producto '{name}' eliminado."),
-                                                        cx,
-                                                    );
-                                                });
-                                            }
-                                        },
-                                        cx,
-                                    );
-                                });
-                            }))
+                            .justify_between()
                             .child(
-                                AppIcon::new(IconName::Trash)
-                                    .size(px(14.0))
-                                    .color(rgb(DANGER_COLOR)),
+                                div()
+                                    .text_xs()
+                                    .font_bold()
+                                    .text_color(stock_color)
+                                    .child(format!("{} und.", prod.stock_units)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_muted)
+                                    .child(format!("mín {}", prod.min_stock)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(p.surface_inset)
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(fill_pct))
+                                    .rounded_full()
+                                    .bg(stock_color),
                             ),
                     ),
             );

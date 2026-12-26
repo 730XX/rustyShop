@@ -3,9 +3,8 @@ use crate::domain::money::format_soles;
 use crate::domain::sale::{PaymentMethod, ReceiptType};
 use crate::ui::motion::{DURATION_FAST, lerp};
 use crate::ui::tokens::{DANGER_COLOR, Palette, SUCCESS_COLOR, WARNING_COLOR, tint_bg};
-use crate::ui::AppIcon;
+use crate::ui::{AppIcon, TourHighlight, TourTarget};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::time::Duration;
@@ -190,19 +189,19 @@ pub fn render_checkout_view(view: &PosView, cx: &mut Context<PosView>) -> impl I
                 ),
         );
 
-        // Justo al costado de "Exacto": botón con ícono de teclado/pinpad clásico
+        // Justo al costado de "Exacto": botón con ícono de teclado/pinpad con el mismo estilo exacto
         if is_exact {
             denom_row = denom_row.child(
                 h_flex()
                     .id("denom-pinpad-btn")
                     .cursor_pointer()
-                    .px_2p5()
+                    .px_3()
                     .py_2()
                     .rounded_lg()
-                    .bg(p.primary_soft)
+                    .bg(p.surface)
                     .border_1()
-                    .border_color(p.primary_border)
-                    .hover(move |s| s.border_color(p.primary).bg(p.surface_hover))
+                    .border_color(p.primary)
+                    .hover(move |s| s.bg(p.primary_soft).border_color(p.primary))
                     .items_center()
                     .justify_center()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -352,60 +351,35 @@ pub fn render_checkout_view(view: &PosView, cx: &mut Context<PosView>) -> impl I
                 )
                 .child(method_tabs),
         )
-        .child(
+        .child({
+            let tour_glow = TourHighlight::is(cx, TourTarget::PaymentOptions);
             v_flex()
+                .relative()
                 .w_full()
                 .p_3p5()
                 .rounded_xl()
                 .bg(p.primary_soft)
                 .border_1()
-                .border_color(p.primary_border)
+                .border_color(if tour_glow { p.primary } else { p.primary_border })
                 .gap_3()
                 .child(denom_row)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .w(px(210.0))
-                                .child(Input::new(&view.cash_received_input).cleanable(true)),
+                .children(tour_glow.then(|| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_xl()
+                        .border_2()
+                        .border_color(p.primary)
+                        .with_animation(
+                            "tour-glow-pay-box",
+                            Animation::new(Duration::from_millis(950)).repeat(),
+                            |el, d| {
+                                let wave = (d * std::f32::consts::PI).sin();
+                                el.opacity(0.2 + 0.8 * wave)
+                            },
                         )
-                        .child(
-                            h_flex()
-                                .id("add-manual-payment")
-                                .cursor_pointer()
-                                .px_3()
-                                .h(px(32.0))
-                                .rounded_lg()
-                                .bg(p.primary)
-                                .hover(move |s| s.bg(p.primary_hover))
-                                .items_center()
-                                .gap_1()
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    let amt = this.parsed_cash_received(cx);
-                                    if amt > 0.0 {
-                                        this.add_pending_payment(this.payment_method, amt, cx);
-                                        this.cash_received_input
-                                            .update(cx, |s, cx| s.set_value("", window, cx));
-                                    }
-                                }))
-                                .child(
-                                    AppIcon::new(IconName::Plus)
-                                        .size(px(13.0))
-                                        .color(rgb(0xffffff)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .text_color(rgb(0xffffff))
-                                        .child("Agregar monto"),
-                                ),
-                        ),
-                ),
-        )
+                }))
+        })
         .child(selected_payments_section);
 
     let bottom_bar = v_flex()

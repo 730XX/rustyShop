@@ -1,13 +1,16 @@
 use crate::domain::money::format_soles;
 use crate::domain::product::{Product, category_image_path};
 use crate::infra::config::UiConfig;
-use crate::ui::tokens::{DANGER_COLOR, FONT_HEADING, Palette, ThemeMotion, WARNING_COLOR};
-use crate::ui::AppIcon;
+use crate::ui::tokens::{
+    DANGER_COLOR, FONT_HEADING, Palette, ThemeMotion, WARNING_COLOR,
+};
+use crate::ui::{AppIcon, TourHighlight, TourTarget};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
-use gpui_kit::prelude::IntoElement;
+use gpui_kit::prelude::{FluentBuilder as _, IntoElement};
 use gpui_kit::*;
 use std::rc::Rc;
+use std::time::Duration;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -71,10 +74,12 @@ impl RenderOnce for CategoryTileCard {
         let p = Palette::at_zone(cx, grid_radial_dist(self.idx));
         let sc = ThemeMotion::current_scale(cx);
         let show_photos = UiConfig::get(cx).disp_show_photos;
+        let tour_glow = self.idx == 0 && TourHighlight::is(cx, TourTarget::FirstCategory);
 
         if !show_photos {
             let mut card = v_flex()
                 .id(("cat-tile", self.idx))
+                .relative()
                 .w_full()
                 .h(px(COMPACT_TILE_HEIGHT * sc))
                 .flex_shrink_0()
@@ -114,7 +119,26 @@ impl RenderOnce for CategoryTileCard {
                             .text_color(p.text_muted)
                             .child(format!("{} prod.", self.count)),
                     ),
-                );
+                )
+                .when(tour_glow, |this| {
+                    let primary = p.primary;
+                    this.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_xl()
+                            .border_2()
+                            .with_animation(
+                                "tour-glow-cat-compact",
+                                Animation::new(Duration::from_millis(950)).repeat(),
+                                move |el, delta| {
+                                    let wave = (delta * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                                    el.bg(primary.opacity(0.08 + 0.14 * wave))
+                                        .border_color(primary.opacity(0.55 + 0.45 * wave))
+                                },
+                            ),
+                    )
+                });
 
             if let Some(h) = self.on_select {
                 card = card.on_click(move |ev, w, cx| h(ev, w, cx));
@@ -150,6 +174,7 @@ impl RenderOnce for CategoryTileCard {
 
         let mut card = v_flex()
             .id(("cat-tile", self.idx))
+            .relative()
             .w_full()
             .h(px(PHOTO_TILE_HEIGHT * sc))
             .flex_shrink_0()
@@ -158,7 +183,7 @@ impl RenderOnce for CategoryTileCard {
             .rounded_xl()
             .bg(p.surface)
             .border_1()
-            .border_color(p.border)
+            .border_color(if tour_glow { p.primary } else { p.border })
             .shadow_sm()
             .hover(move |s| {
                 s.bg(p.primary_soft)
@@ -188,7 +213,26 @@ impl RenderOnce for CategoryTileCard {
                     .font_medium()
                     .text_color(p.primary)
                     .child(format!("{} prod.", self.count)),
-            );
+            )
+            .when(tour_glow, |this| {
+                let primary = p.primary;
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_xl()
+                        .border_2()
+                        .with_animation(
+                            "tour-glow-cat-photo",
+                            Animation::new(Duration::from_millis(950)).repeat(),
+                            move |el, delta| {
+                                let wave = (delta * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                                el.bg(primary.opacity(0.08 + 0.14 * wave))
+                                    .border_color(primary.opacity(0.55 + 0.45 * wave))
+                            },
+                        ),
+                )
+            });
 
         if let Some(h) = self.on_select {
             card = card.on_click(move |ev, w, cx| h(ev, w, cx));
@@ -240,6 +284,7 @@ impl RenderOnce for ProductTileCard {
         let p = Palette::at_zone(cx, grid_radial_dist(self.idx));
         let sc = ThemeMotion::current_scale(cx);
         let show_photos = UiConfig::get(cx).disp_show_photos;
+        let tour_glow = self.idx == 0 && TourHighlight::is(cx, TourTarget::FirstProduct);
         let product = self.product;
         let pres_count = product.presentations.len();
 
@@ -323,7 +368,26 @@ impl RenderOnce for ProductTileCard {
                         .text_color(rgb(0xffffff))
                         .child(format_soles(product.unit_price)),
                 )
-                .children(pres_btn.map(|b| div().absolute().top(px(6.0)).left(px(6.0)).child(b)));
+                .children(pres_btn.map(|b| div().absolute().top(px(6.0)).left(px(6.0)).child(b)))
+                .when(tour_glow, |this| {
+                    let primary = p.primary;
+                    this.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_xl()
+                            .border_2()
+                            .with_animation(
+                                "tour-glow-prod-compact",
+                                Animation::new(Duration::from_millis(950)).repeat(),
+                                move |el, delta| {
+                                    let wave = (delta * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                                    el.bg(primary.opacity(0.08 + 0.14 * wave))
+                                        .border_color(primary.opacity(0.55 + 0.45 * wave))
+                                },
+                            ),
+                    )
+                });
 
             if let Some(h) = self.on_add_unit {
                 card = card.on_click(move |ev, w, cx| h(ev, w, cx));
@@ -368,6 +432,7 @@ impl RenderOnce for ProductTileCard {
 
         let mut card = v_flex()
             .id(("prod-tile", self.idx))
+            .relative()
             .w_full()
             .h(px(PHOTO_TILE_HEIGHT * sc))
             .flex_shrink_0()
@@ -376,7 +441,7 @@ impl RenderOnce for ProductTileCard {
             .overflow_hidden()
             .bg(p.surface)
             .border_1()
-            .border_color(p.primary_border)
+            .border_color(if tour_glow { p.primary } else { p.primary_border })
             .shadow_sm()
             .hover(move |s| s.border_color(p.primary).shadow_md())
             .active(move |s| s.bg(p.primary_soft))
@@ -433,7 +498,26 @@ impl RenderOnce for ProductTileCard {
                     .font_bold()
                     .text_color(rgb(0xffffff))
                     .child(format_soles(product.unit_price)),
-            );
+            )
+            .when(tour_glow, |this| {
+                let primary = p.primary;
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_xl()
+                        .border_2()
+                        .with_animation(
+                            "tour-glow-prod-photo",
+                            Animation::new(Duration::from_millis(950)).repeat(),
+                            move |el, delta| {
+                                let wave = (delta * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                                el.bg(primary.opacity(0.08 + 0.14 * wave))
+                                    .border_color(primary.opacity(0.55 + 0.45 * wave))
+                            },
+                        ),
+                )
+            });
 
         if let Some(h) = self.on_add_unit {
             card = card.on_click(move |ev, w, cx| h(ev, w, cx));

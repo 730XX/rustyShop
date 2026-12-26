@@ -5,7 +5,7 @@ mod sale_success_view;
 
 use crate::domain::customer::Customer;
 use crate::domain::money::{format_soles, parse_money};
-use crate::domain::product::{PRODUCT_CATEGORIES, Product};
+use crate::domain::product::Product;
 use crate::domain::sale::{
     CartItem, PaymentMethod, ReceiptType, SaleItemRecord, SaleRecord, SaleUnitMode,
 };
@@ -72,6 +72,7 @@ pub struct PosView {
     pub cart_pulse_seq: usize,
     pub all_products: Vec<Product>,
     pub filtered_products: Vec<Product>,
+    pub categories: Vec<String>,
     pub cart: Vec<CartItem>,
     pub payment_method: PaymentMethod,
     pub receipt_type: ReceiptType,
@@ -217,6 +218,7 @@ impl PosView {
             cart_pulse_seq: 1,
             all_products: Vec::new(),
             filtered_products: Vec::new(),
+            categories: Vec::new(),
             cart: Vec::new(),
             payment_method: PaymentMethod::Efectivo,
             receipt_type: ReceiptType::Boleta,
@@ -270,6 +272,9 @@ impl PosView {
         };
 
         let db = self.store.read(cx).db();
+        if let Ok(cats) = db.list_category_names() {
+            self.categories = cats;
+        }
         if let Ok(all) = db.list_products("", "Todos") {
             self.all_products = all;
         }
@@ -773,15 +778,15 @@ impl PosView {
 
     fn render_category_grid(&self, cols: u16, cx: &mut Context<Self>) -> impl IntoElement {
         let mut grid = div().grid().grid_cols(cols).w_full().gap_3().pb_4();
-        for (idx, &cat) in PRODUCT_CATEGORIES.iter().enumerate() {
+        for (idx, cat) in self.categories.iter().enumerate() {
             let count = self
                 .all_products
                 .iter()
-                .filter(|prod| prod.category == cat)
+                .filter(|prod| &prod.category == cat)
                 .count();
-            let cat_s = cat.to_string();
+            let cat_s = cat.clone();
             grid = grid.child(
-                CategoryTileCard::new(idx, cat, count).on_select(cx.listener(
+                CategoryTileCard::new(idx, cat.clone(), count).on_select(cx.listener(
                     move |this, _, _, cx| {
                         this.selected_category = Some(cat_s.clone());
                         this.drill_seq += 1;

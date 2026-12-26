@@ -201,3 +201,121 @@ fn customer_sql_search_and_duplicate_dni_detection() {
             .is_none()
     );
 }
+
+#[test]
+fn categories_crud_renames_and_reassigns_products() {
+    let db = Database::open_in_memory().expect("db");
+    let cat_id = db.create_category("Helados").expect("create cat");
+    let mut prod = sample_product(&db, "Donofrio Frio Rico", 4.0, 2.5, 10);
+    prod.category = "Helados".to_string();
+    db.upsert_product(&prod).expect("update prod cat");
+
+    db.rename_category(cat_id, "Helados y Fríos").expect("rename");
+    let p_after = db.list_products("Donofrio", "Todos").unwrap().pop().unwrap();
+    assert_eq!(p_after.category, "Helados y Fríos");
+
+    db.delete_category(cat_id).expect("delete");
+    let p_final = db.list_products("Donofrio", "Todos").unwrap().pop().unwrap();
+    assert_eq!(p_final.category, "Otros");
+}
+
+#[test]
+fn kardex_restock_updates_stock_and_cash_egreso() {
+    let db = Database::open_in_memory().expect("db");
+    let prod = sample_product(&db, "Coca-Cola", 3.0, 2.0, 5);
+    let sess = db.open_cash_session(100.0, "Dueño").expect("open");
+
+    db.restock_product(prod.id, 24, 48.0, "Distribuidora Lima", "2 paquetes", Some(sess))
+        .expect("restock");
+
+    let updated = db.list_products("Coca-Cola", "Todos").unwrap().pop().unwrap();
+    assert_eq!(updated.stock_units, 29);
+    assert_eq!(updated.cost_price, 2.0);
+
+    let movs = db.list_stock_movements(10).unwrap();
+    assert_eq!(movs.len(), 1);
+    assert_eq!(movs[0].kind, "Reposición");
+    assert_eq!(movs[0].qty_delta, 24);
+
+    let summary = db.get_session_summary(sess).unwrap();
+    assert_eq!(summary.manual_out, 48.0);
+    assert_eq!(summary.expected_cash, 52.0);
+}
+
+#[test]
+fn date_range_report_aggregates_sales_profit_and_restock() {
+    let db = Database::open_in_memory().expect("db");
+    let p1 = sample_product(&db, "Sublime", 2.0, 1.2, 20);
+    let _p2 = sample_product(&db, "Estancado", 5.0, 3.0, 15);
+    let sess = db.open_cash_session(0.0, "Dueño").expect("open");
+
+    db.restock_product(p1.id, 10, 12.0, "Mayorista", "", None).unwrap();
+    let cart = vec![CartItem {
+        product: p1.clone(),
+        mode: SaleUnitMode::Unit,
+        quantity: 5,
+    }];
+    db.record_sale(
+        sess,
+        &cart,
+        &[(PaymentMethod::YapePlin, 10.0)],
+        ReceiptType::Boleta,
+        0.0,
+        0.0,
+        None,
+    )
+    .unwrap();
+
+    let rep = db.get_date_range_report(None).expect("report");
+    assert_eq!(rep.sales_count, 1);
+    assert_eq!(rep.total_sales, 10.0);
+    assert_eq!(rep.yape_sales, 10.0);
+    assert_eq!(rep.net_profit, 4.0);
+    assert_eq!(rep.restock_cost, 12.0);
+    assert_eq!(rep.top_products.len(), 1);
+    assert!(rep.slow_products.iter().any(|(n, _)| n == "Estancado"));
+}
+
+#[test]
+fn all_bundled_lottie_json_files_parse_cleanly() {
+    use crate::ui::LottiePlayer;
+    use gpui_kit::px;
+
+    let files: &[(&str, &str)] = &[
+        (
+            "successfully-done.json",
+            include_str!("../../../assets/animations/successfully-done.json"),
+        ),
+        (
+            "cash-register-open.json",
+            include_str!("../../../assets/animations/cash-register-open.json"),
+        ),
+        (
+            "restock-box.json",
+            include_str!("../../../assets/animations/restock-box.json"),
+        ),
+        (
+            "cash-movement.json",
+            include_str!("../../../assets/animations/cash-movement.json"),
+        ),
+        (
+            "credit-paid.json",
+            include_str!("../../../assets/animations/credit-paid.json"),
+        ),
+        (
+            "cash-close-lock.json",
+            include_str!("../../../assets/animations/cash-close-lock.json"),
+        ),
+        (
+            "sale-voided.json",
+            include_str!("../../../assets/animations/sale-voided.json"),
+        ),
+    ];
+
+    for (name, raw) in files {
+        assert!(
+            LottiePlayer::from_json(raw, px(160.0)).is_ok(),
+            "Falló el parseo de {name}"
+        );
+    }
+}
